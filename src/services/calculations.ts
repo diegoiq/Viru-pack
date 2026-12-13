@@ -1,16 +1,20 @@
 import type { AppState, HumidityLevel } from '../types/domain';
+import { getHumidityAdjustment } from './weather';
 
 export interface StockSummary {
   rawReceivedKg: number;
   rawConsumedKg: number;
   rawStockKg: number;
   rawStockM3: number;
+  pileSecaKg: number;
+  pileOreoKg: number;
   bagsPurchased: number;
   bagsConsumed: number;
   bagsStock: number;
   totalPackagesProduced: number;
   packagesOnActivePallets: number;
   packagesDispatched: number;
+  dispatchedKg: number;
   loosePackagesStock: number;
   palletsStowedCount: number;
   palletsBuildingCount: number;
@@ -23,15 +27,30 @@ export interface YieldMetrics {
   totalRawConsumedKg: number;
   physicalYieldPct: number;
   wastePct: number;
+  weatherAdjustedYieldPct: number;
   avgPackagesPerHour: number;
   bagLossPct: number;
   downtimePct: number;
   avgCostPerKgRaw: number;
   estimatedPackagesFromCurrentRaw: number;
+  estimatedPackagesFromDryPile: number;
   estimatedPackagesFromCurrentBags: number;
   maxProduciblePackagesNow: number;
   maxProduciblePalletsNow: number;
   bottleneck: 'bolsas' | 'viruta' | 'equilibrado';
+}
+
+export interface FinancialKPIs {
+  totalRawPurchaseCost: number;
+  totalIncomingFreight: number;
+  totalOutgoingFreight: number;
+  totalBagsCost: number;
+  totalOperatingExpenses: number;
+  totalCosts: number;
+  totalSalesRevenue: number;
+  netOperatingMargin: number;
+  realCostPerPackage: number;
+  avgSalePricePerPackage: number;
 }
 
 export interface SupplierPerformance {
@@ -62,6 +81,17 @@ export function calculateStockSummary(state: AppState): StockSummary {
   const density = state.config.bulkDensityKgPerM3 || 140;
   const rawStockM3 = rawStockKg / density;
 
+  // Separación de pila en galpón: el consumo de prensa sale de la pila seca
+  const totalOreoReceived = state.receptions
+    .filter((r) => r.pileZone === 'oreo')
+    .reduce((sum, r) => sum + r.estimatedKg, 0);
+  const totalSecaReceived = state.receptions
+    .filter((r) => r.pileZone === 'seca_prensa')
+    .reduce((sum, r) => sum + r.estimatedKg, 0);
+
+  const pileSecaKg = Math.max(0, totalSecaReceived - rawConsumedKg);
+  const pileOreoKg = Math.min(rawStockKg, totalOreoReceived);
+
   const bagsPurchased = state.bagMovements.reduce((sum, m) => sum + m.quantity, 0);
   const bagsConsumed = state.batches.reduce((sum, b) => sum + b.bagsUsed, 0);
   const bagsStock = Math.max(0, bagsPurchased - bagsConsumed);
@@ -90,12 +120,12 @@ export function calculateStockSummary(state: AppState): StockSummary {
     (sum, d) => sum + d.totalPackages,
     0
   );
+  const dispatchedKg = state.dispatches.reduce((sum, d) => sum + d.totalKg, 0);
   const looseDispatched = state.dispatches.reduce(
     (sum, d) => sum + d.loosePackagesCount,
     0
   );
 
-  // Paquetes producidos que aún no fueron estibados en ningún pallet ni despachados sueltos
   const loosePackagesStock = Math.max(
     0,
     totalPackagesProduced - packagesOnAllPallets - looseDispatched
@@ -113,12 +143,15 @@ export function calculateStockSummary(state: AppState): StockSummary {
     rawConsumedKg,
     rawStockKg,
     rawStockM3,
+    pileSecaKg,
+    pileOreoKg,
     bagsPurchased,
     bagsConsumed,
     bagsStock,
     totalPackagesProduced,
     packagesOnActivePallets,
     packagesDispatched,
+    dispatchedKg,
     loosePackagesStock,
     palletsStowedCount,
     palletsBuildingCount,
@@ -143,6 +176,12 @@ export function calculateYieldMetrics(
     totalRawConsumedKg > 0 ? (totalPressedKg / totalRawConsumedKg) * 100 : 94;
   const wastePct = Math.max(0, 100 - physicalYieldPct);
 
+  const weatherAdj = getHumidityAdjustment(state.weather.relativeHumidityPct);
+  const weatherAdjustedYieldPct = Math.max(
+    65,
+    physicalYieldPct * weatherAdj.factor
+  );
+
   const totalHours = state.batches.reduce((sum, b) => sum + b.machineHours, 0);
   const totalPackages = state.batches.reduce((sum, b) => sum + b.packagesProduced, 0);
   const avgPackagesPerHour = totalHours > 0 ? totalPackages / totalHours : 0;
@@ -160,10 +199,14 @@ export function calculateYieldMetrics(
   const avgCostPerKgRaw =
     stock.rawReceivedKg > 0 ? totalRawCost / stock.rawReceivedKg : 0;
 
-  // Estimación de capacidad con stock actual (usando paquete estándar de 20 kg y rendimiento real)
-  const effectiveYieldRatio = Math.max(0.7, Math.min(1, physicalYieldPct / 100));
+  const effectiveYieldRatio = Math.max(
+    0.65,
+    Math.min(1, weatherAdjustedYieldPct / 100)
+  );
   const rawKgPerPackage = 20 / effectiveYieldRatio;
+
   const estimatedPackagesFromCurrentRaw = Math.floor(stock.rawStockKg / rawKgPerPackage);
+  const estimatedPackagesFromDryPile = Math.floor(stock.pileSecaKg / rawKgPerPackage);
 
   const bagEfficiency = 1 - Math.min(0.25, bagLossPct / 100);
   const estimatedPackagesFromCurrentBags = Math.floor(stock.bagsStock * bagEfficiency);
@@ -188,15 +231,84 @@ export function calculateYieldMetrics(
     totalRawConsumedKg,
     physicalYieldPct,
     wastePct,
+    weatherAdjustedYieldPct,
     avgPackagesPerHour,
     bagLossPct,
     downtimePct,
     avgCostPerKgRaw,
     estimatedPackagesFromCurrentRaw,
+    estimatedPackagesFromDryPile,
     estimatedPackagesFromCurrentBags,
     maxProduciblePackagesNow,
     maxProduciblePalletsNow,
     bottleneck,
+  };
+}
+
+export function calculateFinancialKPIs(
+  state: AppState,
+  stock: StockSummary
+): FinancialKPIs {
+  const totalRawPurchaseCost = state.receptions.reduce(
+    (s, r) => s + r.costTotal,
+    0
+  );
+  const totalIncomingFreight = state.receptions.reduce(
+    (s, r) => s + (r.freightCost || 0),
+    0
+  );
+  const totalOutgoingFreight = state.dispatches.reduce(
+    (s, d) => s + (d.freightCost || 0),
+    0
+  );
+  const totalBagsCost = state.bagMovements.reduce(
+    (s, m) => s + m.costTotal,
+    0
+  );
+  const totalOperatingExpenses = state.expenses.reduce(
+    (s, e) => s + e.amount,
+    0
+  );
+
+  const totalCosts =
+    totalRawPurchaseCost +
+    totalIncomingFreight +
+    totalOutgoingFreight +
+    totalBagsCost +
+    totalOperatingExpenses;
+
+  const totalSalesRevenue = state.dispatches.reduce(
+    (s, d) => s + d.totalAmount,
+    0
+  );
+
+  const netOperatingMargin = totalSalesRevenue - totalCosts;
+
+  const realCostPerPackage =
+    stock.totalPackagesProduced > 0
+      ? (totalRawPurchaseCost +
+          totalIncomingFreight +
+          totalBagsCost +
+          totalOperatingExpenses) /
+        stock.totalPackagesProduced
+      : 0;
+
+  const avgSalePricePerPackage =
+    stock.packagesDispatched > 0
+      ? totalSalesRevenue / stock.packagesDispatched
+      : state.config.defaultSalePricePerPkg;
+
+  return {
+    totalRawPurchaseCost,
+    totalIncomingFreight,
+    totalOutgoingFreight,
+    totalBagsCost,
+    totalOperatingExpenses,
+    totalCosts,
+    totalSalesRevenue,
+    netOperatingMargin,
+    realCostPerPackage,
+    avgSalePricePerPackage,
   };
 }
 
@@ -207,7 +319,7 @@ export function calculateSupplierPerformance(
     const recs = state.receptions.filter((r) => r.supplierId === sup.id);
     const totalM3 = recs.reduce((s, r) => s + r.volumeM3, 0);
     const totalKg = recs.reduce((s, r) => s + r.estimatedKg, 0);
-    const totalCost = recs.reduce((s, r) => s + r.costTotal, 0);
+    const totalCost = recs.reduce((s, r) => s + r.costTotal + (r.freightCost || 0), 0);
     const humidDeliveriesCount = recs.filter((r) => r.humidity === 'humeda').length;
 
     const humidityScores: Record<HumidityLevel, number> = {
@@ -245,6 +357,25 @@ export function generateSystemAlerts(
 ): SystemAlert[] {
   const alerts: SystemAlert[] = [];
 
+  if (state.weather.relativeHumidityPct >= 78) {
+    alerts.push({
+      id: 'high-ambient-hr',
+      level: 'warning',
+      title: `Humedad ambiente alta en ${state.weather.city} (${state.weather.relativeHumidityPct}%)`,
+      detail: `El ajuste climático aplica ${getHumidityAdjustment(state.weather.relativeHumidityPct).shrinkagePenaltyPct}% de prevención sobre rendimiento. Priorizar Sector Seco y controlar termosellado.`,
+    });
+  }
+
+  if (stock.pileOreoKg > 0) {
+    alerts.push({
+      id: 'oreo-pile',
+      level: 'info',
+      title: `${Math.round(stock.pileOreoKg)} kg de viruta en Sector Oreo`,
+      detail:
+        'Airear antes de pasar a Pila Seca para evitar hongos en colchón sanitario.',
+    });
+  }
+
   if (stock.bagsStock <= state.config.lowBagsThreshold) {
     alerts.push({
       id: 'low-bags',
@@ -254,12 +385,12 @@ export function generateSystemAlerts(
     });
   }
 
-  if (stock.rawStockKg <= state.config.lowRawKgThreshold) {
+  if (stock.pileSecaKg <= state.config.lowRawKgThreshold) {
     alerts.push({
       id: 'low-raw',
       level: 'warning',
-      title: `Viruta en galpón baja (${Math.round(stock.rawStockKg)} kg)`,
-      detail: `Equivale a ~${stock.rawStockM3.toFixed(1)} m³. Conviene coordinar descarga con aserraderos locales.`,
+      title: `Pila Seca lista para prensa baja (${Math.round(stock.pileSecaKg)} kg)`,
+      detail: `Conviene coordinar descarga seca o liberar lotes del Sector Oreo.`,
     });
   }
 
@@ -272,19 +403,8 @@ export function generateSystemAlerts(
     alerts.push({
       id: 'pending-audits',
       level: 'info',
-      title: `${pendingAudits} registro(s) pendientes de revisión del empleador`,
-      detail: 'Revisá y aprobá los ingresos o lotes de prensado para cerrar el control del turno.',
-    });
-  }
-
-  const recentHumid = state.receptions.slice(0, 3).some((r) => r.humidity === 'humeda');
-  if (recentHumid) {
-    alerts.push({
-      id: 'humid-raw',
-      level: 'warning',
-      title: 'Ingreso reciente con humedad alta (>20%)',
-      detail:
-        'Airear/orear en galpón antes de prensar para evitar hongos en colchón sanitario de caballos o aves.',
+      title: `${pendingAudits} registro(s) pendientes de revisión del dueño`,
+      detail: 'Revisá y aprobá los ingresos, lotes o despachos para cerrar el control del turno.',
     });
   }
 

@@ -5,18 +5,21 @@ import {
   type BagStockMovement,
   MARKET_LABELS,
   PACKAGE_FORMAT_META,
+  type Role,
 } from '../types/domain';
 import type { StockSummary } from '../services/calculations';
 
 interface Props {
   state: AppState;
   stock: StockSummary;
+  role: Role;
   onAddBagMovement: (m: BagStockMovement) => void;
 }
 
 export const StockAndPallets: React.FC<Props> = ({
   state,
   stock,
+  role,
   onAddBagMovement,
 }) => {
   const [bagQty, setBagQty] = useState('500');
@@ -80,46 +83,48 @@ export const StockAndPallets: React.FC<Props> = ({
       </div>
 
       <div className="grid-2">
-        <div className="card">
-          <h3 className="card-title">
-            <PackagePlus size={19} /> Ingresar Compra / Ajuste de Bolsas
-          </h3>
-          <form onSubmit={handleAddBags}>
-            <div className="form-grid">
-              <div className="field">
-                <label>Cantidad de bolsas (+ compra / - ajuste)</label>
+        {role === 'empleador' && (
+          <div className="card">
+            <h3 className="card-title">
+              <PackagePlus size={19} /> Ingresar Compra / Ajuste de Bolsas
+            </h3>
+            <form onSubmit={handleAddBags}>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Cantidad de bolsas (+ compra / - ajuste)</label>
+                  <input
+                    type="number"
+                    value={bagQty}
+                    onChange={(e) => setBagQty(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Costo total (ARS $)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bagCost}
+                    onChange={(e) => setBagCost(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="field" style={{ marginTop: 10 }}>
+                <label>Detalle / Proveedor de bolsas</label>
                 <input
-                  type="number"
-                  value={bagQty}
-                  onChange={(e) => setBagQty(e.target.value)}
-                  required
+                  type="text"
+                  value={bagDetail}
+                  onChange={(e) => setBagDetail(e.target.value)}
                 />
               </div>
-              <div className="field">
-                <label>Costo total (ARS $)</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={bagCost}
-                  onChange={(e) => setBagCost(e.target.value)}
-                />
+              <div style={{ marginTop: 12 }}>
+                <button type="submit" className="btn btn-primary">
+                  Actualizar Stock de Bolsas
+                </button>
               </div>
-            </div>
-            <div className="field" style={{ marginTop: 10 }}>
-              <label>Detalle / Proveedor de bolsas</label>
-              <input
-                type="text"
-                value={bagDetail}
-                onChange={(e) => setBagDetail(e.target.value)}
-              />
-            </div>
-            <div style={{ marginTop: 12 }}>
-              <button type="submit" className="btn btn-primary">
-                Actualizar Stock de Bolsas
-              </button>
-            </div>
-          </form>
-        </div>
+            </form>
+          </div>
+        )}
 
         <div className="card">
           <h3 className="card-title">
@@ -133,7 +138,7 @@ export const StockAndPallets: React.FC<Props> = ({
                   <th>Cliente</th>
                   <th>Paquetes</th>
                   <th>Pallets</th>
-                  <th>Importe</th>
+                  {role === 'empleador' && <th>Importe</th>}
                 </tr>
               </thead>
               <tbody>
@@ -145,7 +150,9 @@ export const StockAndPallets: React.FC<Props> = ({
                     <td>
                       {d.palletCodes.length > 0 ? d.palletCodes.join(', ') : 'Sueltos'}
                     </td>
-                    <td>${d.totalAmount.toLocaleString('es-AR')}</td>
+                    {role === 'empleador' && (
+                      <td>${d.totalAmount.toLocaleString('es-AR')}</td>
+                    )}
                   </tr>
                 ))}
               </tbody>

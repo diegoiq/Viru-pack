@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
+  CloudRain,
   Factory,
   Layers,
   MessageSquareWarning,
   PackageCheck,
+  Sun,
   Truck,
 } from 'lucide-react';
 import {
@@ -26,11 +28,13 @@ import {
   type WoodType,
 } from '../types/domain';
 import type { StockSummary } from '../services/calculations';
+import { getHumidityAdjustment } from '../services/weather';
 
 interface Props {
   state: AppState;
   stock: StockSummary;
   onAddReception: (r: ShavingReception) => void;
+  onPromoteOreoToDry: (receptionId: string) => void;
   onAddChecklist: (c: PressChecklist) => void;
   onAddBatch: (b: PressBatch) => void;
   onAddPallet: (p: PalletRecord) => void;
@@ -45,6 +49,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
   state,
   stock,
   onAddReception,
+  onPromoteOreoToDry,
   onAddChecklist,
   onAddBatch,
   onAddPallet,
@@ -58,7 +63,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
   );
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Paso 1: Recepción en Galpón
+  // Paso 1: Recepción en Galpón (sin precios ni costos)
   const [supplierId, setSupplierId] = useState(state.suppliers[0]?.id || '');
   const [woodType, setWoodType] = useState<WoodType>('pino');
   const [volumeM3, setVolumeM3] = useState('18');
@@ -66,7 +71,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
     String(Math.round(18 * state.config.bulkDensityKgPerM3))
   );
   const [humidity, setHumidity] = useState<HumidityLevel>('seca');
-  const [recCost, setRecCost] = useState('210000');
+  const [remitoIn, setRemitoIn] = useState('');
   const [recNotes, setRecNotes] = useState('');
 
   // Paso 2: Checklist & Prensa Hidráulica
@@ -96,14 +101,16 @@ export const OperatorWorkflow: React.FC<Props> = ({
   const [newPalletZone, setNewPalletZone] = useState('Zona A - Equinos');
   const [initialPkgs, setInitialPkgs] = useState('15');
 
-  // Paso 4: Despacho
+  // Paso 4: Despacho (sin importes financieros)
   const [clientName, setClientName] = useState('');
   const [clientType, setClientType] =
     useState<DispatchRecord['clientType']>('haras');
   const [selectedPalletIds, setSelectedPalletIds] = useState<string[]>([]);
   const [looseDispatched, setLooseDispatched] = useState('0');
-  const [dispatchAmount, setDispatchAmount] = useState('114000');
+  const [remitoOut, setRemitoOut] = useState('');
   const [dispatchNotes, setDispatchNotes] = useState('');
+
+  const weatherAdj = getHumidityAdjustment(state.weather.relativeHumidityPct);
 
   const showToast = (msg: string) => {
     setFeedback(msg);
@@ -135,6 +142,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
 
   const submitReception = (e: React.FormEvent) => {
     e.preventDefault();
+    const pileZone = humidity === 'humeda' ? 'oreo' : 'seca_prensa';
     const rec: ShavingReception = {
       id: 'rec-' + Date.now(),
       timestamp: new Date().toISOString(),
@@ -144,13 +152,19 @@ export const OperatorWorkflow: React.FC<Props> = ({
       volumeM3: Number(volumeM3) || 0,
       estimatedKg: Number(estimatedKg) || 0,
       humidity,
-      costTotal: Number(recCost) || 0,
+      pileZone,
+      remitoNumber: remitoIn.trim() || undefined,
+      costTotal: 0, // El dueño completa el valor de compra
+      freightCost: 0,
       notes: recNotes.trim(),
       auditStatus: 'pendiente',
     };
     onAddReception(rec);
     setRecNotes('');
-    showToast(`Ingreso registrado en galpón: +${rec.estimatedKg} kg de viruta.`);
+    setRemitoIn('');
+    showToast(
+      `Ingreso registrado (${pileZone === 'oreo' ? 'Sector Oreo' : 'Pila Seca'}): +${rec.estimatedKg} kg.`
+    );
   };
 
   const submitChecklist = (e: React.FormEvent) => {
@@ -246,7 +260,9 @@ export const OperatorWorkflow: React.FC<Props> = ({
       loosePackagesCount: loose,
       totalPackages,
       totalKg: totalPackages * 20,
-      totalAmount: Number(dispatchAmount) || 0,
+      totalAmount: totalPackages * state.config.defaultSalePricePerPkg,
+      freightCost: 0, // El dueño completa flete e importe final
+      remitoNumber: remitoOut.trim() || undefined,
       operatorName,
       notes: dispatchNotes.trim(),
       auditStatus: 'pendiente',
@@ -255,6 +271,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
     setSelectedPalletIds([]);
     setClientName('');
     setLooseDispatched('0');
+    setRemitoOut('');
     setDispatchNotes('');
     showToast(`Despacho registrado: ${totalPackages} paquetes para ${dispatch.clientName}.`);
   };
@@ -262,14 +279,15 @@ export const OperatorWorkflow: React.FC<Props> = ({
   const pendingDirectives = state.directives.filter((d) => !d.acknowledgedAt);
   const activePallets = state.pallets.filter((p) => p.status !== 'despachado');
   const stowedPallets = state.pallets.filter((p) => p.status === 'estibado');
+  const oreoLots = state.receptions.filter((r) => r.pileZone === 'oreo');
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h2>Modo Operario — Planta y Galpón</h2>
+          <h2>Versión Operario — Planta y Galpón</h2>
           <p>
-            Registro paso a paso sin necesidad de internet. Todo queda guardado para revisión del empleador.
+            Registro físico paso a paso (sin importes ni precios). Todo queda guardado offline para el dueño.
           </p>
         </div>
         <div className="field" style={{ minWidth: 210 }}>
@@ -287,6 +305,29 @@ export const OperatorWorkflow: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Clima / Humedad Relativa en planta */}
+      <div
+        className={`alert ${
+          state.weather.relativeHumidityPct >= 78 ? 'warning' : 'info'
+        }`}
+        style={{ marginBottom: 14, justifyContent: 'space-between', alignItems: 'center' }}
+      >
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {state.weather.relativeHumidityPct >= 78 ? (
+            <CloudRain size={20} />
+          ) : (
+            <Sun size={20} />
+          )}
+          <div>
+            <strong>
+              Clima {state.weather.city}: {state.weather.tempC}°C · HR{' '}
+              {state.weather.relativeHumidityPct}% ({weatherAdj.conditionLabel})
+            </strong>
+            <div style={{ fontSize: '0.84rem' }}>{weatherAdj.recommendation}</div>
+          </div>
+        </div>
+      </div>
+
       {pendingDirectives.length > 0 && (
         <div className="alerts-stack">
           {pendingDirectives.map((dir) => (
@@ -298,7 +339,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                 <MessageSquareWarning size={20} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div>
-                  <strong>Indicación del Empleador ({dir.priority.toUpperCase()}):</strong>{' '}
+                  <strong>Indicación del Dueño ({dir.priority.toUpperCase()}):</strong>{' '}
                   {dir.message}
                 </div>
               </div>
@@ -332,7 +373,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
           <div>
             <strong>Ingreso Galpón</strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              {Math.round(stock.rawStockKg)} kg en depósito
+              Seca: {Math.round(stock.pileSecaKg)} kg · Oreo: {Math.round(stock.pileOreoKg)} kg
             </div>
           </div>
         </button>
@@ -382,97 +423,151 @@ export const OperatorWorkflow: React.FC<Props> = ({
 
       {/* PASO 1: RECEPCIÓN EN GALPÓN */}
       {step === 'recepcion' && (
-        <div className="card">
-          <h3 className="card-title">
-            <Truck size={20} /> Paso 1: Descarga de Viruta en Galpón
-          </h3>
-          <form onSubmit={submitReception}>
-            <div className="form-grid">
-              <div className="field">
-                <label>Proveedor local (Aserradero)</label>
-                <select
-                  value={supplierId}
-                  onChange={(e) => setSupplierId(e.target.value)}
-                >
-                  {state.suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.locality})
-                    </option>
-                  ))}
-                </select>
+        <div className="grid-2">
+          <div className="card">
+            <h3 className="card-title">
+              <Truck size={20} /> Paso 1: Descarga de Viruta en Galpón
+            </h3>
+            <form onSubmit={submitReception}>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Proveedor local (Aserradero)</label>
+                  <select
+                    value={supplierId}
+                    onChange={(e) => setSupplierId(e.target.value)}
+                  >
+                    {state.suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.locality})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Tipo de madera</label>
+                  <select
+                    value={woodType}
+                    onChange={(e) => setWoodType(e.target.value as WoodType)}
+                  >
+                    {Object.entries(WOOD_TYPE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Volumen estimado (m³)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    value={volumeM3}
+                    onChange={(e) => handleVolumeChange(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Peso estimado / báscula (kg)</label>
+                  <input
+                    type="number"
+                    min="50"
+                    value={estimatedKg}
+                    onChange={(e) => setEstimatedKg(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Condición / Humedad al ingreso</label>
+                  <select
+                    value={humidity}
+                    onChange={(e) => setHumidity(e.target.value as HumidityLevel)}
+                  >
+                    {Object.entries(HUMIDITY_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>N° Remito / Ticket</label>
+                  <input
+                    type="text"
+                    value={remitoIn}
+                    onChange={(e) => setRemitoIn(e.target.value)}
+                    placeholder="Ej: R-00412"
+                  />
+                </div>
               </div>
-              <div className="field">
-                <label>Tipo de madera</label>
-                <select
-                  value={woodType}
-                  onChange={(e) => setWoodType(e.target.value as WoodType)}
-                >
-                  {Object.entries(WOOD_TYPE_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Volumen estimado (m³)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="1"
-                  value={volumeM3}
-                  onChange={(e) => handleVolumeChange(e.target.value)}
-                  required
+              <div className="field" style={{ marginTop: 12 }}>
+                <label>Observaciones de descarga (polvillo, aserrín, sector)</label>
+                <textarea
+                  rows={2}
+                  value={recNotes}
+                  onChange={(e) => setRecNotes(e.target.value)}
+                  placeholder="Si llega húmeda se asigna automáticamente a Sector Oreo..."
                 />
               </div>
-              <div className="field">
-                <label>Peso estimado (kg)</label>
-                <input
-                  type="number"
-                  min="50"
-                  value={estimatedKg}
-                  onChange={(e) => setEstimatedKg(e.target.value)}
-                  required
-                />
+              <div style={{ marginTop: 14 }}>
+                <button type="submit" className="btn btn-primary">
+                  Registrar Ingreso al Galpón
+                </button>
               </div>
-              <div className="field">
-                <label>Estado de humedad al tacto</label>
-                <select
-                  value={humidity}
-                  onChange={(e) => setHumidity(e.target.value as HumidityLevel)}
+            </form>
+          </div>
+
+          <div className="card">
+            <h3 className="card-title">Control de Pilas en Galpón</h3>
+            <div className="kpi-grid" style={{ marginBottom: 12 }}>
+              <div className="kpi-card" style={{ background: '#ecfdf3' }}>
+                <div className="kpi-label">Pila Seca (Lista Prensa)</div>
+                <div className="kpi-value">{Math.round(stock.pileSecaKg)} kg</div>
+              </div>
+              <div className="kpi-card" style={{ background: '#fffaeb' }}>
+                <div className="kpi-label">Pila Oreo (En secado)</div>
+                <div className="kpi-value">{Math.round(stock.pileOreoKg)} kg</div>
+              </div>
+            </div>
+            <h4 style={{ margin: '0 0 8px', fontSize: '0.9rem' }}>
+              Lotes actualmente en Sector Oreo ({oreoLots.length})
+            </h4>
+            {oreoLots.length === 0 ? (
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                No hay viruta húmeda esperando secado.
+              </p>
+            ) : (
+              oreoLots.map((lot) => (
+                <div
+                  key={lot.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '8px 10px',
+                    border: '1px solid var(--border)',
+                    borderRadius: 8,
+                    marginBottom: 8,
+                  }}
                 >
-                  {Object.entries(HUMIDITY_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Costo total del viaje (ARS $)</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={recCost}
-                  onChange={(e) => setRecCost(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="field" style={{ marginTop: 12 }}>
-              <label>Observaciones de descarga (polvillo, sector del galpón, remito)</label>
-              <textarea
-                rows={2}
-                value={recNotes}
-                onChange={(e) => setRecNotes(e.target.value)}
-                placeholder="Ej: Descargado en sector norte, viruta limpia de cepilladora..."
-              />
-            </div>
-            <div style={{ marginTop: 14 }}>
-              <button type="submit" className="btn btn-primary">
-                Registrar Ingreso al Galpón
-              </button>
-            </div>
-          </form>
+                  <div style={{ fontSize: '0.85rem' }}>
+                    <strong>{lot.estimatedKg} kg</strong> ({WOOD_TYPE_LABELS[lot.woodType]}) ·{' '}
+                    {new Date(lot.timestamp).toLocaleDateString('es-AR')}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-success"
+                    onClick={() => {
+                      onPromoteOreoToDry(lot.id);
+                      showToast('Lote pasado a Pila Seca lista para prensar.');
+                    }}
+                  >
+                    Pasar a Pila Seca
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 
@@ -813,7 +908,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
       {step === 'despacho' && (
         <div className="card">
           <h3 className="card-title">
-            <Truck size={20} /> Paso 4: Registro de Salida / Despacho a Clientes
+            <Truck size={20} /> Paso 4: Registro de Salida / Despacho
           </h3>
           <form onSubmit={submitDispatch}>
             <div className="form-grid">
@@ -851,12 +946,12 @@ export const OperatorWorkflow: React.FC<Props> = ({
                 />
               </div>
               <div className="field">
-                <label>Importe total (ARS $)</label>
+                <label>N° Remito de salida</label>
                 <input
-                  type="number"
-                  min="0"
-                  value={dispatchAmount}
-                  onChange={(e) => setDispatchAmount(e.target.value)}
+                  type="text"
+                  value={remitoOut}
+                  onChange={(e) => setRemitoOut(e.target.value)}
+                  placeholder="Ej: 00415"
                 />
               </div>
             </div>
@@ -898,12 +993,12 @@ export const OperatorWorkflow: React.FC<Props> = ({
             </div>
 
             <div className="field" style={{ marginTop: 10 }}>
-              <label>Notas / Remito / Chofer</label>
+              <label>Notas / Chofer / Patente</label>
               <input
                 type="text"
                 value={dispatchNotes}
                 onChange={(e) => setDispatchNotes(e.target.value)}
-                placeholder="Ej: Remito #00415, retiró camioneta..."
+                placeholder="Ej: Retiró flete propio..."
               />
             </div>
 

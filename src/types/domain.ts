@@ -4,6 +4,8 @@ export type WoodType = 'pino' | 'eucalipto' | 'mixta';
 
 export type HumidityLevel = 'seca' | 'media' | 'humeda';
 
+export type PileZone = 'seca_prensa' | 'oreo';
+
 export type PackageFormat = 'compacto_15kg' | 'estandar_20kg' | 'jumbo_25kg';
 
 export type TargetMarket = 'equinos' | 'aves' | 'mixto';
@@ -31,7 +33,10 @@ export interface ShavingReception {
   volumeM3: number;
   estimatedKg: number;
   humidity: HumidityLevel;
+  pileZone: PileZone;
+  remitoNumber?: string;
   costTotal: number;
+  freightCost: number;
   notes: string;
   auditStatus: AuditStatus;
   employerNote?: string;
@@ -95,6 +100,8 @@ export interface DispatchRecord {
   totalPackages: number;
   totalKg: number;
   totalAmount: number;
+  freightCost: number;
+  remitoNumber?: string;
   operatorName: string;
   notes: string;
   auditStatus: AuditStatus;
@@ -111,6 +118,14 @@ export interface BagStockMovement {
   userName: string;
 }
 
+export interface OperatingExpense {
+  id: string;
+  timestamp: string;
+  category: 'energia' | 'mano_obra' | 'flete_interno' | 'film_insumos' | 'mantenimiento' | 'otros';
+  detail: string;
+  amount: number;
+}
+
 export interface EmployerDirective {
   id: string;
   timestamp: string;
@@ -120,9 +135,19 @@ export interface EmployerDirective {
   acknowledgedAt?: string;
 }
 
+export interface WeatherSnapshot {
+  city: string;
+  relativeHumidityPct: number;
+  tempC: number;
+  precipitationMm: number;
+  updatedAt: string;
+  source: 'pronostico' | 'manual';
+}
+
 export interface AppConfig {
   companyName: string;
   location: string;
+  weatherCity: string;
   packagesPerPallet: number;
   bulkDensityKgPerM3: number;
   lowBagsThreshold: number;
@@ -135,6 +160,7 @@ export interface AppConfig {
 
 export interface AppState {
   config: AppConfig;
+  weather: WeatherSnapshot;
   suppliers: Supplier[];
   receptions: ShavingReception[];
   checklists: PressChecklist[];
@@ -142,8 +168,17 @@ export interface AppState {
   pallets: PalletRecord[];
   dispatches: DispatchRecord[];
   bagMovements: BagStockMovement[];
+  expenses: OperatingExpense[];
   directives: EmployerDirective[];
 }
+
+export const MISIONES_CITIES: Record<string, { lat: number; lon: number }> = {
+  'Oberá, Misiones': { lat: -27.486, lon: -55.12 },
+  'Posadas, Misiones': { lat: -27.367, lon: -55.896 },
+  'San Vicente, Misiones': { lat: -26.993, lon: -54.482 },
+  'Eldorado, Misiones': { lat: -26.408, lon: -54.631 },
+  'Puerto Iguazú, Misiones': { lat: -25.599, lon: -54.573 },
+};
 
 export const PACKAGE_FORMAT_META: Record<
   PackageFormat,
@@ -178,8 +213,22 @@ export const HUMIDITY_LABELS: Record<HumidityLevel, string> = {
   humeda: 'Húmeda (>20%)',
 };
 
+export const PILE_ZONE_LABELS: Record<PileZone, string> = {
+  seca_prensa: 'Pila Seca (Lista para Prensa)',
+  oreo: 'Pila Oreo (En secado)',
+};
+
 export const MARKET_LABELS: Record<TargetMarket, string> = {
   equinos: 'Equinos / Boxes',
   aves: 'Avícola / Granja',
   mixto: 'Uso Mixto',
+};
+
+export const EXPENSE_CATEGORY_LABELS: Record<OperatingExpense['category'], string> = {
+  energia: 'Energía / Electricidad',
+  mano_obra: 'Mano de Obra / Jornales',
+  flete_interno: 'Fletes / Acarreos',
+  film_insumos: 'Film Stretch / Insumos',
+  mantenimiento: 'Mantenimiento Prensa',
+  otros: 'Otros Gastos',
 };

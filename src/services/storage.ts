@@ -1,6 +1,6 @@
 import type { AppState } from '../types/domain';
 
-const STORAGE_KEY = 'virutacontrol_misiones_v1';
+const STORAGE_KEY = 'virutacontrol_misiones_v2';
 
 function hoursAgo(hours: number): string {
   return new Date(Date.now() - hours * 3600 * 1000).toISOString();
@@ -11,6 +11,7 @@ export function createInitialState(): AppState {
     config: {
       companyName: 'Viruta Misiones SRL',
       location: 'Oberá / Zona Centro, Misiones',
+      weatherCity: 'Oberá, Misiones',
       packagesPerPallet: 30,
       bulkDensityKgPerM3: 140,
       lowBagsThreshold: 180,
@@ -19,6 +20,14 @@ export function createInitialState(): AppState {
       defaultSalePricePerPkg: 3800,
       employerPin: '1234',
       operatorNames: ['Carlos Benítez', 'Marcos Silva', 'Juan Aquino'],
+    },
+    weather: {
+      city: 'Oberá, Misiones',
+      relativeHumidityPct: 74,
+      tempC: 26.5,
+      precipitationMm: 0,
+      updatedAt: hoursAgo(1),
+      source: 'pronostico',
     },
     suppliers: [
       {
@@ -53,7 +62,10 @@ export function createInitialState(): AppState {
         volumeM3: 22,
         estimatedKg: 3080,
         humidity: 'seca',
+        pileZone: 'seca_prensa',
+        remitoNumber: 'R-00124',
         costTotal: 280000,
+        freightCost: 45000,
         notes: 'Viruta de cepilladora, bien seca y pareja. Descarga en sector norte.',
         auditStatus: 'aprobado',
         employerNote: 'Buen rendimiento de este lote.',
@@ -67,7 +79,10 @@ export function createInitialState(): AppState {
         volumeM3: 18,
         estimatedKg: 2650,
         humidity: 'media',
+        pileZone: 'seca_prensa',
+        remitoNumber: 'R-00881',
         costTotal: 225000,
+        freightCost: 30000,
         notes: 'Algo de polvillo fino en la base del acoplado.',
         auditStatus: 'aprobado',
       },
@@ -80,8 +95,11 @@ export function createInitialState(): AppState {
         volumeM3: 16,
         estimatedKg: 2320,
         humidity: 'humeda',
+        pileZone: 'oreo',
+        remitoNumber: 'R-00319',
         costTotal: 185000,
-        notes: 'Llegó con humedad por lluvia en ruta. Se extendió para oreo.',
+        freightCost: 52000,
+        notes: 'Llegó con humedad por lluvia en ruta. Se extendió en Sector Oreo.',
         auditStatus: 'pendiente',
       },
     ],
@@ -234,8 +252,10 @@ export function createInitialState(): AppState {
         totalPackages: 30,
         totalKg: 606,
         totalAmount: 114000,
+        freightCost: 28000,
+        remitoNumber: '00412',
         operatorName: 'Carlos Benítez',
-        notes: 'Retiró flete propio. Remito #00412.',
+        notes: 'Retiró flete coordinado.',
         auditStatus: 'aprobado',
       },
     ],
@@ -250,12 +270,28 @@ export function createInitialState(): AppState {
         userName: 'Empleador',
       },
     ],
+    expenses: [
+      {
+        id: 'exp-1',
+        timestamp: hoursAgo(48),
+        category: 'energia',
+        detail: 'Consumo eléctrico semanal prensa hidráulica y selladora',
+        amount: 65000,
+      },
+      {
+        id: 'exp-2',
+        timestamp: hoursAgo(24),
+        category: 'mano_obra',
+        detail: 'Jornales turno producción',
+        amount: 140000,
+      },
+    ],
     directives: [
       {
         id: 'dir-1',
         timestamp: hoursAgo(5),
         message:
-          'Priorizar viruta seca de San Vicente para los pedidos de Haras. Dejar el lote húmedo de El Soberbio oreando hasta mañana.',
+          'Priorizar viruta seca de San Vicente para los pedidos de Haras. Dejar el lote húmedo de El Soberbio en Sector Oreo hasta que baje humedad.',
         priority: 'urgente',
       },
     ],

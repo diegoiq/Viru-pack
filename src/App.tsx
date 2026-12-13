@@ -17,6 +17,7 @@ import type {
   AuditStatus,
   BagStockMovement,
   DispatchRecord,
+  OperatingExpense,
   PalletRecord,
   PressBatch,
   PressChecklist,
@@ -30,11 +31,13 @@ import {
   saveAppState,
 } from './services/storage';
 import {
+  calculateFinancialKPIs,
   calculateStockSummary,
   calculateSupplierPerformance,
   calculateYieldMetrics,
   generateSystemAlerts,
 } from './services/calculations';
+import { fetchMisionesWeather } from './services/weather';
 import { OperatorWorkflow } from './components/OperatorWorkflow';
 import { EmployerDashboard } from './components/EmployerDashboard';
 import { YieldEstimator } from './components/YieldEstimator';
@@ -87,6 +90,10 @@ export function App() {
     () => calculateYieldMetrics(state, stock),
     [state, stock]
   );
+  const financials = useMemo(
+    () => calculateFinancialKPIs(state, stock),
+    [state, stock]
+  );
   const suppliersPerf = useMemo(
     () => calculateSupplierPerformance(state),
     [state]
@@ -129,6 +136,61 @@ export function App() {
   // Mutaciones de estado
   const addReception = (r: ShavingReception) =>
     setState((s) => ({ ...s, receptions: [r, ...s.receptions] }));
+
+  const promoteOreoToDry = (receptionId: string) =>
+    setState((s) => ({
+      ...s,
+      receptions: s.receptions.map((r) =>
+        r.id === receptionId ? { ...r, pileZone: 'seca_prensa', humidity: 'media' } : r
+      ),
+    }));
+
+  const updateReceptionFinance = (
+    id: string,
+    costTotal: number,
+    freightCost: number
+  ) =>
+    setState((s) => ({
+      ...s,
+      receptions: s.receptions.map((r) =>
+        r.id === id ? { ...r, costTotal, freightCost } : r
+      ),
+    }));
+
+  const updateDispatchFinance = (
+    id: string,
+    totalAmount: number,
+    freightCost: number
+  ) =>
+    setState((s) => ({
+      ...s,
+      dispatches: s.dispatches.map((d) =>
+        d.id === id ? { ...d, totalAmount, freightCost } : d
+      ),
+    }));
+
+  const addExpense = (exp: OperatingExpense) =>
+    setState((s) => ({ ...s, expenses: [exp, ...s.expenses] }));
+
+  const refreshWeather = async (city: string) => {
+    const snap = await fetchMisionesWeather(city);
+    setState((s) => ({
+      ...s,
+      weather: snap,
+      config: { ...s.config, weatherCity: city },
+    }));
+  };
+
+  const setManualHumidity = (hr: number) =>
+    setState((s) => ({
+      ...s,
+      weather: {
+        ...s.weather,
+        relativeHumidityPct: Math.min(100, Math.max(15, hr)),
+        updatedAt: new Date().toISOString(),
+        source: 'manual',
+      },
+    }));
 
   const addChecklist = (c: PressChecklist) =>
     setState((s) => ({ ...s, checklists: [c, ...s.checklists] }));
@@ -335,13 +397,15 @@ export function App() {
           </button>
         )}
 
-        <button
-          type="button"
-          className={`nav-tab ${tab === 'organizacion' ? 'active' : ''}`}
-          onClick={() => setTab('organizacion')}
-        >
-          <BookOpen size={16} /> Organización y Ajustes
-        </button>
+        {role === 'empleador' && (
+          <button
+            type="button"
+            className={`nav-tab ${tab === 'organizacion' ? 'active' : ''}`}
+            onClick={() => setTab('organizacion')}
+          >
+            <BookOpen size={16} /> Organización y Ajustes
+          </button>
+        )}
       </nav>
 
       <main className="main-content">
@@ -350,6 +414,7 @@ export function App() {
             state={state}
             stock={stock}
             onAddReception={addReception}
+            onPromoteOreoToDry={promoteOreoToDry}
             onAddChecklist={addChecklist}
             onAddBatch={addBatch}
             onAddPallet={addPallet}
@@ -364,9 +429,15 @@ export function App() {
             state={state}
             stock={stock}
             yields={yields}
+            financials={financials}
             alerts={alerts}
             onAuditRecord={auditRecord}
+            onUpdateReceptionFinance={updateReceptionFinance}
+            onUpdateDispatchFinance={updateDispatchFinance}
+            onAddExpense={addExpense}
             onAddDirective={addDirective}
+            onRefreshWeather={refreshWeather}
+            onManualHumidity={setManualHumidity}
           />
         )}
 
@@ -383,6 +454,7 @@ export function App() {
           <StockAndPallets
             state={state}
             stock={stock}
+            role={role}
             onAddBagMovement={addBagMovement}
           />
         )}
