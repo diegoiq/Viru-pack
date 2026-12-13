@@ -3,27 +3,30 @@ import {
   BookOpen,
   Boxes,
   Calculator,
+  ClipboardCheck,
   Download,
   Factory,
-  HardHat,
   LayoutDashboard,
-  ShieldCheck,
+  UserCheck,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type {
-  AppConfig,
-  AppState,
-  AuditStatus,
-  BagStockMovement,
-  DispatchRecord,
-  OperatingExpense,
-  PalletRecord,
-  PressBatch,
-  PressChecklist,
-  Role,
-  ShavingReception,
-  Supplier,
+import {
+  type AppConfig,
+  type AppState,
+  type AppUser,
+  type AuditStatus,
+  type BagStockMovement,
+  type DispatchRecord,
+  type OperatingExpense,
+  type PalletRecord,
+  type PressBatch,
+  type PressChecklist,
+  type QualitySampling,
+  ROLE_LABELS,
+  type ShavingReception,
+  type ShiftClosureVerification,
+  type Supplier,
 } from './types/domain';
 import {
   createInitialState,
@@ -39,12 +42,19 @@ import {
 } from './services/calculations';
 import { fetchMisionesWeather } from './services/weather';
 import { OperatorWorkflow } from './components/OperatorWorkflow';
+import { SupervisorPanel } from './components/SupervisorPanel';
 import { EmployerDashboard } from './components/EmployerDashboard';
 import { YieldEstimator } from './components/YieldEstimator';
 import { StockAndPallets } from './components/StockAndPallets';
 import { GuideAndSettings } from './components/GuideAndSettings';
 
-type TabKey = 'operacion' | 'tablero' | 'rendimientos' | 'stock' | 'organizacion';
+type TabKey =
+  | 'operacion'
+  | 'supervisor'
+  | 'gerencia'
+  | 'rendimientos'
+  | 'stock'
+  | 'organizacion';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -53,14 +63,21 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [role, setRole] = useState<Role>('operario');
+  const [currentUserId, setCurrentUserId] = useState<string>(
+    () => state.users[0]?.id || 'usr-op1'
+  );
+  const currentUser =
+    state.users.find((u) => u.id === currentUserId) || state.users[0];
+  const role = currentUser.role;
+
   const [tab, setTab] = useState<TabKey>('operacion');
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
-  // Modal de PIN para Empleador
-  const [showPinModal, setShowPinModal] = useState(false);
+  // Modal de acceso individual (Usuario + PIN)
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [selectedLoginUserId, setSelectedLoginUserId] = useState(currentUser.id);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState(false);
 
@@ -110,24 +127,23 @@ export function App() {
     setInstallPrompt(null);
   };
 
-  const switchRole = (target: Role) => {
-    if (target === role) return;
-    if (target === 'empleador') {
-      setPinInput('');
-      setPinError(false);
-      setShowPinModal(true);
-    } else {
-      setRole('operario');
-      setTab('operacion');
-    }
+  const openLoginModal = () => {
+    setSelectedLoginUserId(currentUser.id);
+    setPinInput('');
+    setPinError(false);
+    setShowLoginModal(true);
   };
 
-  const verifyPin = (e: React.FormEvent) => {
+  const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput === state.config.employerPin) {
-      setRole('empleador');
-      setTab('tablero');
-      setShowPinModal(false);
+    const targetUser = state.users.find((u) => u.id === selectedLoginUserId);
+    if (!targetUser) return;
+    if (pinInput === targetUser.pin) {
+      setCurrentUserId(targetUser.id);
+      if (targetUser.role === 'operario') setTab('operacion');
+      else if (targetUser.role === 'supervisor') setTab('supervisor');
+      else setTab('gerencia');
+      setShowLoginModal(false);
     } else {
       setPinError(true);
     }
@@ -141,7 +157,9 @@ export function App() {
     setState((s) => ({
       ...s,
       receptions: s.receptions.map((r) =>
-        r.id === receptionId ? { ...r, pileZone: 'seca_prensa', humidity: 'media' } : r
+        r.id === receptionId
+          ? { ...r, pileZone: 'seca_prensa', humidity: 'media' }
+          : r
       ),
     }));
 
@@ -197,6 +215,27 @@ export function App() {
 
   const addBatch = (b: PressBatch) =>
     setState((s) => ({ ...s, batches: [b, ...s.batches] }));
+
+  const addSampling = (smp: QualitySampling) =>
+    setState((s) => ({ ...s, samplings: [smp, ...s.samplings] }));
+
+  const addShiftClosure = (cls: ShiftClosureVerification) =>
+    setState((s) => ({ ...s, shiftClosures: [cls, ...s.shiftClosures] }));
+
+  const verifyDispatch = (dispatchId: string, supervisorName: string) =>
+    setState((s) => ({
+      ...s,
+      dispatches: s.dispatches.map((d) =>
+        d.id === dispatchId
+          ? {
+              ...d,
+              dispatchVerified: true,
+              verifiedBySupervisor: supervisorName,
+              verifiedAt: new Date().toISOString(),
+            }
+          : d
+      ),
+    }));
 
   const addPallet = (p: PalletRecord) =>
     setState((s) => ({ ...s, pallets: [p, ...s.pallets] }));
@@ -260,7 +299,9 @@ export function App() {
         return {
           ...s,
           receptions: s.receptions.map((r) =>
-            r.id === id ? { ...r, auditStatus: status, employerNote: note || r.employerNote } : r
+            r.id === id
+              ? { ...r, auditStatus: status, employerNote: note || r.employerNote }
+              : r
           ),
         };
       }
@@ -268,14 +309,18 @@ export function App() {
         return {
           ...s,
           batches: s.batches.map((b) =>
-            b.id === id ? { ...b, auditStatus: status, employerNote: note || b.employerNote } : b
+            b.id === id
+              ? { ...b, auditStatus: status, employerNote: note || b.employerNote }
+              : b
           ),
         };
       }
       return {
         ...s,
         dispatches: s.dispatches.map((d) =>
-          d.id === id ? { ...d, auditStatus: status, employerNote: note || d.employerNote } : d
+          d.id === id
+            ? { ...d, auditStatus: status, employerNote: note || d.employerNote }
+            : d
         ),
       };
     });
@@ -302,6 +347,9 @@ export function App() {
   const updateConfig = (cfg: AppConfig) =>
     setState((s) => ({ ...s, config: cfg }));
 
+  const addUser = (u: AppUser) =>
+    setState((s) => ({ ...s, users: [...s.users, u] }));
+
   const addSupplier = (sup: Supplier) =>
     setState((s) => ({ ...s, suppliers: [...s.suppliers, sup] }));
 
@@ -309,6 +357,8 @@ export function App() {
     const fresh = createInitialState();
     setState(fresh);
   };
+
+  const selectedLoginUser = state.users.find((u) => u.id === selectedLoginUserId);
 
   return (
     <div className="app-shell">
@@ -326,7 +376,7 @@ export function App() {
         <div className="topbar-actions">
           <span className={`status-pill ${isOnline ? '' : 'offline'}`}>
             {isOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
-            {isOnline ? 'En línea (PWA)' : 'Sin conexión (Local)'}
+            {isOnline ? 'En línea (PWA)' : 'Sin conexión'}
           </span>
 
           {installPrompt && (
@@ -339,43 +389,46 @@ export function App() {
             </button>
           )}
 
-          <div className="role-switch" role="group" aria-label="Selector de rol">
-            <button
-              type="button"
-              className={`role-btn ${role === 'operario' ? 'active' : ''}`}
-              onClick={() => switchRole('operario')}
-            >
-              <HardHat size={15} /> Operario
-            </button>
-            <button
-              type="button"
-              className={`role-btn ${role === 'empleador' ? 'active' : ''}`}
-              onClick={() => switchRole('empleador')}
-            >
-              <ShieldCheck size={15} /> Empleador
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ background: '#fff', color: 'var(--primary)' }}
+            onClick={openLoginModal}
+          >
+            <UserCheck size={15} />
+            {currentUser.name} ({ROLE_LABELS[role]})
+          </button>
         </div>
       </header>
 
       <nav className="nav-tabs">
-        {role === 'operario' && (
+        {(role === 'operario' || role === 'gerente') && (
           <button
             type="button"
             className={`nav-tab ${tab === 'operacion' ? 'active' : ''}`}
             onClick={() => setTab('operacion')}
           >
-            <Factory size={16} /> Planta y Galpón (4 Pasos)
+            <Factory size={16} /> Operario (Planta)
           </button>
         )}
 
-        {role === 'empleador' && (
+        {(role === 'supervisor' || role === 'gerente') && (
           <button
             type="button"
-            className={`nav-tab ${tab === 'tablero' ? 'active' : ''}`}
-            onClick={() => setTab('tablero')}
+            className={`nav-tab ${tab === 'supervisor' ? 'active' : ''}`}
+            onClick={() => setTab('supervisor')}
           >
-            <LayoutDashboard size={16} /> Tablero y Auditoría
+            <ClipboardCheck size={16} /> Supervisor
+          </button>
+        )}
+
+        {role === 'gerente' && (
+          <button
+            type="button"
+            className={`nav-tab ${tab === 'gerencia' ? 'active' : ''}`}
+            onClick={() => setTab('gerencia')}
+          >
+            <LayoutDashboard size={16} /> Gerencia (KPIs y Costos)
           </button>
         )}
 
@@ -387,23 +440,23 @@ export function App() {
           <Boxes size={16} /> Stock y Pallets
         </button>
 
-        {role === 'empleador' && (
+        {role === 'gerente' && (
           <button
             type="button"
             className={`nav-tab ${tab === 'rendimientos' ? 'active' : ''}`}
             onClick={() => setTab('rendimientos')}
           >
-            <Calculator size={16} /> Rendimientos y Simulador
+            <Calculator size={16} /> Rendimientos
           </button>
         )}
 
-        {role === 'empleador' && (
+        {role === 'gerente' && (
           <button
             type="button"
             className={`nav-tab ${tab === 'organizacion' ? 'active' : ''}`}
             onClick={() => setTab('organizacion')}
           >
-            <BookOpen size={16} /> Organización y Ajustes
+            <BookOpen size={16} /> Usuarios y Ajustes
           </button>
         )}
       </nav>
@@ -412,10 +465,10 @@ export function App() {
         {tab === 'operacion' && (
           <OperatorWorkflow
             state={state}
+            currentUser={currentUser}
             stock={stock}
             onAddReception={addReception}
             onPromoteOreoToDry={promoteOreoToDry}
-            onAddChecklist={addChecklist}
             onAddBatch={addBatch}
             onAddPallet={addPallet}
             onUpdatePalletCount={updatePalletCount}
@@ -424,7 +477,18 @@ export function App() {
           />
         )}
 
-        {tab === 'tablero' && (
+        {tab === 'supervisor' && (
+          <SupervisorPanel
+            state={state}
+            currentUser={currentUser}
+            onAddChecklist={addChecklist}
+            onAddSampling={addSampling}
+            onAddShiftClosure={addShiftClosure}
+            onVerifyDispatch={verifyDispatch}
+          />
+        )}
+
+        {tab === 'gerencia' && (
           <EmployerDashboard
             state={state}
             stock={stock}
@@ -463,24 +527,41 @@ export function App() {
           <GuideAndSettings
             state={state}
             onUpdateConfig={updateConfig}
+            onAddUser={addUser}
             onAddSupplier={addSupplier}
             onResetDemo={resetDemo}
           />
         )}
       </main>
 
-      {showPinModal && (
+      {showLoginModal && (
         <div className="modal-backdrop">
           <div className="modal-box">
             <h3 style={{ marginTop: 0, color: 'var(--primary)' }}>
-              Acceso Modo Empleador
+              Acceso Individual a la App
             </h3>
-            <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)' }}>
-              Ingresá el PIN de control (por defecto: <strong>1234</strong>).
+            <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+              Elegí tu usuario e ingresá tu PIN personal.
             </p>
-            <form onSubmit={verifyPin}>
+            <form onSubmit={handleLoginSubmit}>
+              <div className="field" style={{ marginBottom: 10 }}>
+                <label>Usuario</label>
+                <select
+                  value={selectedLoginUserId}
+                  onChange={(e) => {
+                    setSelectedLoginUserId(e.target.value);
+                    setPinError(false);
+                  }}
+                >
+                  {state.users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} — {ROLE_LABELS[u.role]}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="field">
-                <label>PIN</label>
+                <label>PIN personal</label>
                 <input
                   type="password"
                   inputMode="numeric"
@@ -490,6 +571,12 @@ export function App() {
                   placeholder="****"
                 />
               </div>
+              {selectedLoginUser && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 6 }}>
+                  PIN de prueba para {selectedLoginUser.name}:{' '}
+                  <strong>{selectedLoginUser.pin}</strong>
+                </div>
+              )}
               {pinError && (
                 <div
                   style={{
@@ -498,7 +585,7 @@ export function App() {
                     marginTop: 6,
                   }}
                 >
-                  PIN incorrecto. Probá con {state.config.employerPin}.
+                  PIN incorrecto.
                 </div>
               )}
               <div
@@ -512,7 +599,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-outline"
-                  onClick={() => setShowPinModal(false)}
+                  onClick={() => setShowLoginModal(false)}
                 >
                   Cancelar
                 </button>

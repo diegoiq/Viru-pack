@@ -1,17 +1,20 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
-  ClipboardCheck,
   CloudRain,
   Factory,
   Layers,
   MessageSquareWarning,
+  Mic,
   PackageCheck,
+  Square,
   Sun,
   Truck,
 } from 'lucide-react';
 import {
   type AppState,
+  type AppUser,
   type DispatchRecord,
   HUMIDITY_LABELS,
   type HumidityLevel,
@@ -20,7 +23,6 @@ import {
   type PackageFormat,
   type PalletRecord,
   type PressBatch,
-  type PressChecklist,
   type ShavingReception,
   type ShiftType,
   type TargetMarket,
@@ -32,10 +34,10 @@ import { getHumidityAdjustment } from '../services/weather';
 
 interface Props {
   state: AppState;
+  currentUser: AppUser;
   stock: StockSummary;
   onAddReception: (r: ShavingReception) => void;
   onPromoteOreoToDry: (receptionId: string) => void;
-  onAddChecklist: (c: PressChecklist) => void;
   onAddBatch: (b: PressBatch) => void;
   onAddPallet: (p: PalletRecord) => void;
   onUpdatePalletCount: (palletId: string, delta: number, closePallet?: boolean) => void;
@@ -43,14 +45,41 @@ interface Props {
   onAckDirective: (directiveId: string, operatorName: string) => void;
 }
 
-type StepKey = 'recepcion' | 'prensa' | 'estiba' | 'despacho';
+type StepKey = 'recepcion' | 'bolsas_dia' | 'estiba' | 'despacho';
+
+function compressImageFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 720;
+        const scale = Math.min(1, maxW / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.65));
+      };
+      img.onerror = reject;
+      img.src = String(reader.result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 export const OperatorWorkflow: React.FC<Props> = ({
   state,
+  currentUser,
   stock,
   onAddReception,
   onPromoteOreoToDry,
-  onAddChecklist,
   onAddBatch,
   onAddPallet,
   onUpdatePalletCount,
@@ -58,12 +87,10 @@ export const OperatorWorkflow: React.FC<Props> = ({
   onAckDirective,
 }) => {
   const [step, setStep] = useState<StepKey>('recepcion');
-  const [operatorName, setOperatorName] = useState(
-    state.config.operatorNames[0] || 'Operario 1'
-  );
   const [feedback, setFeedback] = useState<string | null>(null);
+  const operatorName = currentUser.name;
 
-  // Paso 1: Recepción en Galpón (sin precios ni costos)
+  // Paso 1: Recepción de Viruta + Foto / Audio del Remito
   const [supplierId, setSupplierId] = useState(state.suppliers[0]?.id || '');
   const [woodType, setWoodType] = useState<WoodType>('pino');
   const [volumeM3, setVolumeM3] = useState('18');
@@ -71,17 +98,19 @@ export const OperatorWorkflow: React.FC<Props> = ({
     String(Math.round(18 * state.config.bulkDensityKgPerM3))
   );
   const [humidity, setHumidity] = useState<HumidityLevel>('seca');
+  const [hasBark, setHasBark] = useState(false);
+  const [hasExcessDust, setHasExcessDust] = useState(false);
   const [remitoIn, setRemitoIn] = useState('');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>();
+  const [audioDataUrl, setAudioDataUrl] = useState<string | undefined>();
+  const [isRecording, setIsRecording] = useState(false);
   const [recNotes, setRecNotes] = useState('');
 
-  // Paso 2: Checklist & Prensa Hidráulica
-  const [shift, setShift] = useState<ShiftType>('mañana');
-  const [oilOk, setOilOk] = useState(true);
-  const [tempOk, setTempOk] = useState(true);
-  const [guardOk, setGuardOk] = useState(true);
-  const [bagsReady, setBagsReady] = useState(true);
-  const [chkNotes, setChkNotes] = useState('');
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
+  // Paso 2: Carga diaria de bolsas / prensa
+  const [shift, setShift] = useState<ShiftType>('mañana');
   const [batchWood, setBatchWood] = useState<WoodType>('pino');
   const [pkgFormat, setPkgFormat] = useState<PackageFormat>('estandar_20kg');
   const [targetMarket, setTargetMarket] = useState<TargetMarket>('equinos');
@@ -101,12 +130,13 @@ export const OperatorWorkflow: React.FC<Props> = ({
   const [newPalletZone, setNewPalletZone] = useState('Zona A - Equinos');
   const [initialPkgs, setInitialPkgs] = useState('15');
 
-  // Paso 4: Despacho (sin importes financieros)
+  // Paso 4: Despacho
   const [clientName, setClientName] = useState('');
   const [clientType, setClientType] =
     useState<DispatchRecord['clientType']>('haras');
   const [selectedPalletIds, setSelectedPalletIds] = useState<string[]>([]);
   const [looseDispatched, setLooseDispatched] = useState('0');
+  const [orderedPackages, setOrderedPackages] = useState('30');
   const [remitoOut, setRemitoOut] = useState('');
   const [dispatchNotes, setDispatchNotes] = useState('');
 
@@ -123,6 +153,60 @@ export const OperatorWorkflow: React.FC<Props> = ({
     if (!Number.isNaN(num)) {
       setEstimatedKg(String(Math.round(num * state.config.bulkDensityKgPerM3)));
     }
+  };
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file);
+      setPhotoDataUrl(compressed);
+      showToast('Foto del remito/carga adjuntada.');
+    } catch {
+      showToast('No se pudo procesar la imagen.');
+    }
+  };
+
+  const toggleAudioRecording = async () => {
+    if (isRecording) {
+      mediaRecorderRef.current?.stop();
+      setIsRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      mr.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      mr.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          setAudioDataUrl(String(reader.result));
+          showToast('Audio del remito guardado.');
+        };
+        reader.readAsDataURL(blob);
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      mr.start();
+      mediaRecorderRef.current = mr;
+      setIsRecording(true);
+    } catch {
+      showToast('Micrófono no disponible; podés adjuntar un archivo de audio o escribir nota.');
+    }
+  };
+
+  const handleAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setAudioDataUrl(String(reader.result));
+      showToast('Archivo de audio adjuntado.');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleFormatChange = (fmt: PackageFormat) => {
@@ -152,9 +236,13 @@ export const OperatorWorkflow: React.FC<Props> = ({
       volumeM3: Number(volumeM3) || 0,
       estimatedKg: Number(estimatedKg) || 0,
       humidity,
+      hasBark,
+      hasExcessDust,
       pileZone,
       remitoNumber: remitoIn.trim() || undefined,
-      costTotal: 0, // El dueño completa el valor de compra
+      remitoPhotoDataUrl: photoDataUrl,
+      remitoAudioDataUrl: audioDataUrl,
+      costTotal: 0,
       freightCost: 0,
       notes: recNotes.trim(),
       auditStatus: 'pendiente',
@@ -162,26 +250,13 @@ export const OperatorWorkflow: React.FC<Props> = ({
     onAddReception(rec);
     setRecNotes('');
     setRemitoIn('');
+    setHasBark(false);
+    setHasExcessDust(false);
+    setPhotoDataUrl(undefined);
+    setAudioDataUrl(undefined);
     showToast(
       `Ingreso registrado (${pileZone === 'oreo' ? 'Sector Oreo' : 'Pila Seca'}): +${rec.estimatedKg} kg.`
     );
-  };
-
-  const submitChecklist = (e: React.FormEvent) => {
-    e.preventDefault();
-    onAddChecklist({
-      id: 'chk-' + Date.now(),
-      timestamp: new Date().toISOString(),
-      shift,
-      operatorName,
-      hydraulicOilOk: oilOk,
-      sealerTempOk: tempOk,
-      safetyGuardOk: guardOk,
-      bagsReady,
-      notes: chkNotes.trim(),
-    });
-    setChkNotes('');
-    showToast('Checklist de prensa hidráulica guardado.');
   };
 
   const submitBatch = (e: React.FormEvent) => {
@@ -210,7 +285,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
     onAddBatch(batch);
     setBatchNotes('');
     setDowntimeReason('');
-    showToast(`Lote guardado: ${prod} paquetes prensados y termosellados.`);
+    showToast(`Bolsas del día registradas: ${prod} paquetes (+${broken} rotas).`);
   };
 
   const submitNewPallet = (e: React.FormEvent) => {
@@ -258,12 +333,14 @@ export const OperatorWorkflow: React.FC<Props> = ({
       palletIds: chosenPallets.map((p) => p.id),
       palletCodes: chosenPallets.map((p) => p.palletCode),
       loosePackagesCount: loose,
+      orderedPackages: Number(orderedPackages) || totalPackages,
       totalPackages,
       totalKg: totalPackages * 20,
       totalAmount: totalPackages * state.config.defaultSalePricePerPkg,
-      freightCost: 0, // El dueño completa flete e importe final
+      freightCost: 0,
       remitoNumber: remitoOut.trim() || undefined,
       operatorName,
+      dispatchVerified: false,
       notes: dispatchNotes.trim(),
       auditStatus: 'pendiente',
     };
@@ -273,7 +350,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
     setLooseDispatched('0');
     setRemitoOut('');
     setDispatchNotes('');
-    showToast(`Despacho registrado: ${totalPackages} paquetes para ${dispatch.clientName}.`);
+    showToast(`Despacho cargado (${totalPackages} paq.) para verificación del Supervisor.`);
   };
 
   const pendingDirectives = state.directives.filter((d) => !d.acknowledgedAt);
@@ -281,27 +358,24 @@ export const OperatorWorkflow: React.FC<Props> = ({
   const stowedPallets = state.pallets.filter((p) => p.status === 'estibado');
   const oreoLots = state.receptions.filter((r) => r.pileZone === 'oreo');
 
+  // Bolsas cargadas hoy por este operario
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const myTodayBatches = state.batches.filter(
+    (b) => b.operatorName === operatorName && b.timestamp.slice(0, 10) === todayStr
+  );
+  const myTodayBags = myTodayBatches.reduce((s, b) => s + b.packagesProduced, 0);
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <h2>Versión Operario — Planta y Galpón</h2>
+          <h2>Operario: {operatorName}</h2>
           <p>
-            Registro físico paso a paso (sin importes ni precios). Todo queda guardado offline para el dueño.
+            Recepción de viruta (con foto/audio de remito y observaciones) y carga diaria de bolsas.
           </p>
         </div>
-        <div className="field" style={{ minWidth: 210 }}>
-          <label>Operario en turno</label>
-          <select
-            value={operatorName}
-            onChange={(e) => setOperatorName(e.target.value)}
-          >
-            {state.config.operatorNames.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+        <div className="status-pill" style={{ background: 'var(--primary)' }}>
+          Mis bolsas hoy: {myTodayBags} paq.
         </div>
       </div>
 
@@ -339,7 +413,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                 <MessageSquareWarning size={20} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div>
-                  <strong>Indicación del Dueño ({dir.priority.toUpperCase()}):</strong>{' '}
+                  <strong>Indicación Gerencia ({dir.priority.toUpperCase()}):</strong>{' '}
                   {dir.message}
                 </div>
               </div>
@@ -362,7 +436,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Barra de 4 pasos del proceso físico */}
+      {/* Pasos del Operario */}
       <div className="step-bar">
         <button
           type="button"
@@ -371,21 +445,21 @@ export const OperatorWorkflow: React.FC<Props> = ({
         >
           <span className="step-num">1</span>
           <div>
-            <strong>Ingreso Galpón</strong>
+            <strong>Recepción Viruta</strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              Seca: {Math.round(stock.pileSecaKg)} kg · Oreo: {Math.round(stock.pileOreoKg)} kg
+              Foto / Audio remito
             </div>
           </div>
         </button>
 
         <button
           type="button"
-          className={`step-pill ${step === 'prensa' ? 'active' : ''}`}
-          onClick={() => setStep('prensa')}
+          className={`step-pill ${step === 'bolsas_dia' ? 'active' : ''}`}
+          onClick={() => setStep('bolsas_dia')}
         >
           <span className="step-num">2</span>
           <div>
-            <strong>Prensa Hidráulica</strong>
+            <strong>Bolsas del Día</strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
               {stock.bagsStock} bolsas disp.
             </div>
@@ -399,9 +473,9 @@ export const OperatorWorkflow: React.FC<Props> = ({
         >
           <span className="step-num">3</span>
           <div>
-            <strong>Termosellado y Estiba</strong>
+            <strong>Estiba Pallets</strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              {stock.loosePackagesStock} paq. sin estibar
+              {stock.loosePackagesStock} sin estibar
             </div>
           </div>
         </button>
@@ -413,7 +487,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
         >
           <span className="step-num">4</span>
           <div>
-            <strong>Despacho Pallets</strong>
+            <strong>Despacho</strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
               {stowedPallets.length} pallets listos
             </div>
@@ -421,17 +495,17 @@ export const OperatorWorkflow: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* PASO 1: RECEPCIÓN EN GALPÓN */}
+      {/* PASO 1: RECEPCIÓN CON FOTO / AUDIO / CORTEZA */}
       {step === 'recepcion' && (
         <div className="grid-2">
           <div className="card">
             <h3 className="card-title">
-              <Truck size={20} /> Paso 1: Descarga de Viruta en Galpón
+              <Truck size={20} /> Recepción y Descarga de Viruta
             </h3>
             <form onSubmit={submitReception}>
               <div className="form-grid">
                 <div className="field">
-                  <label>Proveedor local (Aserradero)</label>
+                  <label>De dónde viene (Aserradero)</label>
                   <select
                     value={supplierId}
                     onChange={(e) => setSupplierId(e.target.value)}
@@ -457,7 +531,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
                   </select>
                 </div>
                 <div className="field">
-                  <label>Volumen estimado (m³)</label>
+                  <label>Volumen (m³)</label>
                   <input
                     type="number"
                     step="0.5"
@@ -468,7 +542,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
                   />
                 </div>
                 <div className="field">
-                  <label>Peso estimado / báscula (kg)</label>
+                  <label>Peso estimado (kg)</label>
                   <input
                     type="number"
                     min="50"
@@ -478,7 +552,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
                   />
                 </div>
                 <div className="field">
-                  <label>Condición / Humedad al ingreso</label>
+                  <label>Humedad observada</label>
                   <select
                     value={humidity}
                     onChange={(e) => setHumidity(e.target.value as HumidityLevel)}
@@ -491,7 +565,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
                   </select>
                 </div>
                 <div className="field">
-                  <label>N° Remito / Ticket</label>
+                  <label>N° de Remito</label>
                   <input
                     type="text"
                     value={remitoIn}
@@ -500,25 +574,106 @@ export const OperatorWorkflow: React.FC<Props> = ({
                   />
                 </div>
               </div>
+
+              {/* Condiciones rápidas: Corteza / Polvillo */}
+              <div className="checklist-grid" style={{ marginTop: 12 }}>
+                <label className="check-item">
+                  <input
+                    type="checkbox"
+                    checked={hasBark}
+                    onChange={(e) => setHasBark(e.target.checked)}
+                  />
+                  Posee corteza
+                </label>
+                <label className="check-item">
+                  <input
+                    type="checkbox"
+                    checked={hasExcessDust}
+                    onChange={(e) => setHasExcessDust(e.target.checked)}
+                  />
+                  Polvillo excesivo / aserrín
+                </label>
+              </div>
+
+              {/* Foto y Audio del remito */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  marginTop: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  background: '#f8f7f3',
+                  border: '1px dashed var(--border)',
+                }}
+              >
+                <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                  <Camera size={16} /> Tomar / Subir Foto Remito
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handlePhotoSelect}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isRecording ? 'btn-danger' : 'btn-outline'}`}
+                  onClick={toggleAudioRecording}
+                >
+                  {isRecording ? <Square size={15} /> : <Mic size={15} />}
+                  {isRecording ? 'Detener Audio' : 'Grabar Audio Remito'}
+                </button>
+
+                <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                  Adjuntar Audio
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    onChange={handleAudioFile}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+
+                {photoDataUrl && (
+                  <div style={{ width: '100%', marginTop: 6 }}>
+                    <img
+                      src={photoDataUrl}
+                      alt="Foto remito"
+                      style={{ maxHeight: 150, borderRadius: 8, border: '1px solid var(--border)' }}
+                    />
+                  </div>
+                )}
+
+                {audioDataUrl && (
+                  <div style={{ width: '100%', marginTop: 6 }}>
+                    <audio controls src={audioDataUrl} style={{ width: '100%' }} />
+                  </div>
+                )}
+              </div>
+
               <div className="field" style={{ marginTop: 12 }}>
-                <label>Observaciones de descarga (polvillo, aserrín, sector)</label>
+                <label>Comentario de descarga</label>
                 <textarea
                   rows={2}
                   value={recNotes}
                   onChange={(e) => setRecNotes(e.target.value)}
-                  placeholder="Si llega húmeda se asigna automáticamente a Sector Oreo..."
+                  placeholder="Ej: Descargado en galpón norte; posee corteza en parte superior..."
                 />
               </div>
               <div style={{ marginTop: 14 }}>
                 <button type="submit" className="btn btn-primary">
-                  Registrar Ingreso al Galpón
+                  Registrar Recepción de Viruta
                 </button>
               </div>
             </form>
           </div>
 
           <div className="card">
-            <h3 className="card-title">Control de Pilas en Galpón</h3>
+            <h3 className="card-title">Pila en Galpón (Seca vs. Oreo)</h3>
             <div className="kpi-grid" style={{ marginBottom: 12 }}>
               <div className="kpi-card" style={{ background: '#ecfdf3' }}>
                 <div className="kpi-label">Pila Seca (Lista Prensa)</div>
@@ -530,7 +685,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
               </div>
             </div>
             <h4 style={{ margin: '0 0 8px', fontSize: '0.9rem' }}>
-              Lotes actualmente en Sector Oreo ({oreoLots.length})
+              Lotes en Sector Oreo ({oreoLots.length})
             </h4>
             {oreoLots.length === 0 ? (
               <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
@@ -551,15 +706,15 @@ export const OperatorWorkflow: React.FC<Props> = ({
                   }}
                 >
                   <div style={{ fontSize: '0.85rem' }}>
-                    <strong>{lot.estimatedKg} kg</strong> ({WOOD_TYPE_LABELS[lot.woodType]}) ·{' '}
-                    {new Date(lot.timestamp).toLocaleDateString('es-AR')}
+                    <strong>{lot.estimatedKg} kg</strong> ({WOOD_TYPE_LABELS[lot.woodType]})
+                    {lot.hasBark && ' · Con corteza'}
                   </div>
                   <button
                     type="button"
                     className="btn btn-sm btn-success"
                     onClick={() => {
                       onPromoteOreoToDry(lot.id);
-                      showToast('Lote pasado a Pila Seca lista para prensar.');
+                      showToast('Lote pasado a Pila Seca.');
                     }}
                   >
                     Pasar a Pila Seca
@@ -571,15 +726,15 @@ export const OperatorWorkflow: React.FC<Props> = ({
         </div>
       )}
 
-      {/* PASO 2: PRENSA HIDRÁULICA */}
-      {step === 'prensa' && (
-        <div className="grid-2">
-          <div className="card">
-            <h3 className="card-title">
-              <ClipboardCheck size={20} /> Checklist Pre-Arranque de Prensa
-            </h3>
-            <form onSubmit={submitChecklist}>
-              <div className="field" style={{ marginBottom: 10 }}>
+      {/* PASO 2: CARGA DIARIA DE BOLSAS */}
+      {step === 'bolsas_dia' && (
+        <div className="card">
+          <h3 className="card-title">
+            <Factory size={20} /> Cargar Cantidad de Bolsas Prensadas en el Día
+          </h3>
+          <form onSubmit={submitBatch}>
+            <div className="form-grid">
+              <div className="field">
                 <label>Turno</label>
                 <select
                   value={shift}
@@ -589,183 +744,125 @@ export const OperatorWorkflow: React.FC<Props> = ({
                   <option value="tarde">Turno Tarde</option>
                 </select>
               </div>
-              <div className="checklist-grid">
-                <label className="check-item">
-                  <input
-                    type="checkbox"
-                    checked={oilOk}
-                    onChange={(e) => setOilOk(e.target.checked)}
-                  />
-                  Nivel aceite hidráulico OK
-                </label>
-                <label className="check-item">
-                  <input
-                    type="checkbox"
-                    checked={tempOk}
-                    onChange={(e) => setTempOk(e.target.checked)}
-                  />
-                  Temperatura termoselladora OK
-                </label>
-                <label className="check-item">
-                  <input
-                    type="checkbox"
-                    checked={guardOk}
-                    onChange={(e) => setGuardOk(e.target.checked)}
-                  />
-                  Protecciones y cámara limpia
-                </label>
-                <label className="check-item">
-                  <input
-                    type="checkbox"
-                    checked={bagsReady}
-                    onChange={(e) => setBagsReady(e.target.checked)}
-                  />
-                  Bolsas listas en puesto
-                </label>
+              <div className="field">
+                <label>Formato de paquete</label>
+                <select
+                  value={pkgFormat}
+                  onChange={(e) =>
+                    handleFormatChange(e.target.value as PackageFormat)
+                  }
+                >
+                  {Object.entries(PACKAGE_FORMAT_META).map(([k, m]) => (
+                    <option key={k} value={k}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="field">
-                <label>Novedades de mantenimiento</label>
+                <label>Destino</label>
+                <select
+                  value={targetMarket}
+                  onChange={(e) =>
+                    setTargetMarket(e.target.value as TargetMarket)
+                  }
+                >
+                  {Object.entries(MARKET_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Madera prensada</label>
+                <select
+                  value={batchWood}
+                  onChange={(e) => setBatchWood(e.target.value as WoodType)}
+                >
+                  {Object.entries(WOOD_TYPE_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Cantidad de bolsas cargadas / cerradas</label>
                 <input
-                  type="text"
-                  value={chkNotes}
-                  onChange={(e) => setChkNotes(e.target.value)}
-                  placeholder="Ej: Cambio de teflón, presión 180 bar..."
+                  type="number"
+                  min="1"
+                  value={packagesProduced}
+                  onChange={(e) => handlePackagesChange(e.target.value)}
+                  required
                 />
               </div>
-              <div style={{ marginTop: 12 }}>
-                <button type="submit" className="btn btn-outline">
-                  Guardar Checklist de Turno
-                </button>
-              </div>
-            </form>
-          </div>
-
-          <div className="card">
-            <h3 className="card-title">
-              <Factory size={20} /> Registrar Lote de Prensado y Termosellado
-            </h3>
-            <form onSubmit={submitBatch}>
-              <div className="form-grid">
-                <div className="field">
-                  <label>Formato de paquete</label>
-                  <select
-                    value={pkgFormat}
-                    onChange={(e) =>
-                      handleFormatChange(e.target.value as PackageFormat)
-                    }
-                  >
-                    {Object.entries(PACKAGE_FORMAT_META).map(([k, m]) => (
-                      <option key={k} value={k}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Destino (Colchón sanitario)</label>
-                  <select
-                    value={targetMarket}
-                    onChange={(e) =>
-                      setTargetMarket(e.target.value as TargetMarket)
-                    }
-                  >
-                    {Object.entries(MARKET_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Madera prensada</label>
-                  <select
-                    value={batchWood}
-                    onChange={(e) => setBatchWood(e.target.value as WoodType)}
-                  >
-                    {Object.entries(WOOD_TYPE_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Paquetes termosellados (u.)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={packagesProduced}
-                    onChange={(e) => handlePackagesChange(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label>Peso promedio paquete (kg)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="5"
-                    value={avgWeightKg}
-                    onChange={(e) => setAvgWeightKg(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label>Bolsas rotas / falladas</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={bagsBroken}
-                    onChange={(e) => setBagsBroken(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Viruta consumida est. (kg)</label>
-                  <input
-                    type="number"
-                    min="10"
-                    value={rawKgConsumed}
-                    onChange={(e) => setRawKgConsumed(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label>Horas máquina</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    value={machineHours}
-                    onChange={(e) => setMachineHours(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label>Parada / demora (min)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={downtimeMin}
-                    onChange={(e) => setDowntimeMin(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field" style={{ marginTop: 10 }}>
-                <label>Motivo de parada o nota del lote</label>
+              <div className="field">
+                <label>Peso promedio paquete (kg)</label>
                 <input
-                  type="text"
-                  value={batchNotes}
-                  onChange={(e) => setBatchNotes(e.target.value)}
-                  placeholder="Ej: Buen sellado, sin trabas en la cámara..."
+                  type="number"
+                  step="0.1"
+                  min="5"
+                  value={avgWeightKg}
+                  onChange={(e) => setAvgWeightKg(e.target.value)}
+                  required
                 />
               </div>
-              <div style={{ marginTop: 14 }}>
-                <button type="submit" className="btn btn-primary">
-                  Registrar Producción del Lote
-                </button>
+              <div className="field">
+                <label>Bolsas rotas / falladas</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={bagsBroken}
+                  onChange={(e) => setBagsBroken(e.target.value)}
+                />
               </div>
-            </form>
-          </div>
+              <div className="field">
+                <label>Viruta consumida est. (kg)</label>
+                <input
+                  type="number"
+                  min="10"
+                  value={rawKgConsumed}
+                  onChange={(e) => setRawKgConsumed(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Horas de prensa</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  value={machineHours}
+                  onChange={(e) => setMachineHours(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Parada / demora (min)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={downtimeMin}
+                  onChange={(e) => setDowntimeMin(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field" style={{ marginTop: 10 }}>
+              <label>Observaciones / Motivo de parada</label>
+              <input
+                type="text"
+                value={batchNotes}
+                onChange={(e) => setBatchNotes(e.target.value)}
+                placeholder="Ej: Corte de luz 20 min, termosellado normal..."
+              />
+            </div>
+            <div style={{ marginTop: 14 }}>
+              <button type="submit" className="btn btn-primary">
+                Guardar Carga de Bolsas
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -777,9 +874,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
               <Layers size={20} /> Abrir Nuevo Pallet para Estiba
             </h3>
             <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginTop: 0 }}>
-              Paquetes prensados disponibles sin estibar:{' '}
-              <strong>{stock.loosePackagesStock} unidades</strong>. Capacidad por pallet:{' '}
-              <strong>{state.config.packagesPerPallet} paq.</strong>
+              Paquetes sin estibar: <strong>{stock.loosePackagesStock} u.</strong>
             </p>
             <form onSubmit={submitNewPallet}>
               <div className="form-grid">
@@ -845,7 +940,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
 
           <div className="card">
             <h3 className="card-title">
-              <PackageCheck size={20} /> Pallets Activos en Galpón ({activePallets.length})
+              <PackageCheck size={20} /> Pallets Activos ({activePallets.length})
             </h3>
             <div className="pallet-grid">
               {activePallets.map((p) => {
@@ -908,7 +1003,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
       {step === 'despacho' && (
         <div className="card">
           <h3 className="card-title">
-            <Truck size={20} /> Paso 4: Registro de Salida / Despacho
+            <Truck size={20} /> Registrar Despacho a Cliente
           </h3>
           <form onSubmit={submitDispatch}>
             <div className="form-grid">
@@ -923,7 +1018,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
                 />
               </div>
               <div className="field">
-                <label>Rubro del cliente</label>
+                <label>Rubro</label>
                 <select
                   value={clientType}
                   onChange={(e) =>
@@ -937,7 +1032,16 @@ export const OperatorWorkflow: React.FC<Props> = ({
                 </select>
               </div>
               <div className="field">
-                <label>Paquetes sueltos adicionales</label>
+                <label>Cantidad indicada en pedido (paq.)</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={orderedPackages}
+                  onChange={(e) => setOrderedPackages(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Paquetes sueltos cargados</label>
                 <input
                   type="number"
                   min="0"
@@ -946,7 +1050,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
                 />
               </div>
               <div className="field">
-                <label>N° Remito de salida</label>
+                <label>N° Remito salida</label>
                 <input
                   type="text"
                   value={remitoOut}
@@ -958,14 +1062,9 @@ export const OperatorWorkflow: React.FC<Props> = ({
 
             <div style={{ marginTop: 14 }}>
               <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>
-                Seleccionar Pallets Estibados para cargar ({stowedPallets.length} disponibles):
+                Pallets Estibados cargados ({stowedPallets.length} disponibles):
               </label>
               <div className="checklist-grid" style={{ marginTop: 8 }}>
-                {stowedPallets.length === 0 && (
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                    No hay pallets cerrados en estado &quot;estibado&quot;. Cerrá uno en el Paso 3 o despachá paquetes sueltos.
-                  </div>
-                )}
                 {stowedPallets.map((p) => {
                   const checked = selectedPalletIds.includes(p.id);
                   return (
@@ -998,7 +1097,7 @@ export const OperatorWorkflow: React.FC<Props> = ({
                 type="text"
                 value={dispatchNotes}
                 onChange={(e) => setDispatchNotes(e.target.value)}
-                placeholder="Ej: Retiró flete propio..."
+                placeholder="Ej: Retiró camioneta..."
               />
             </div>
 

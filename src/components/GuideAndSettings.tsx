@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { BookOpen, Plus, RotateCcw, Settings } from 'lucide-react';
-import type { AppConfig, AppState, Supplier } from '../types/domain';
+import type { AppConfig, AppState, AppUser, Role, Supplier } from '../types/domain';
 
 interface Props {
   state: AppState;
   onUpdateConfig: (cfg: AppConfig) => void;
+  onAddUser: (u: AppUser) => void;
   onAddSupplier: (s: Supplier) => void;
   onResetDemo: () => void;
 }
@@ -12,11 +13,14 @@ interface Props {
 export const GuideAndSettings: React.FC<Props> = ({
   state,
   onUpdateConfig,
+  onAddUser,
   onAddSupplier,
   onResetDemo,
 }) => {
   const [cfg, setCfg] = useState<AppConfig>(state.config);
-  const [newOp, setNewOp] = useState('');
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserRole, setNewUserRole] = useState<Role>('operario');
+  const [newUserPin, setNewUserPin] = useState('');
   const [supName, setSupName] = useState('');
   const [supLocality, setSupLocality] = useState('Oberá, Misiones');
   const [savedMsg, setSavedMsg] = useState(false);
@@ -28,15 +32,18 @@ export const GuideAndSettings: React.FC<Props> = ({
     setTimeout(() => setSavedMsg(false), 3000);
   };
 
-  const handleAddOperator = () => {
-    if (!newOp.trim()) return;
-    const updated = {
-      ...cfg,
-      operatorNames: [...cfg.operatorNames, newOp.trim()],
-    };
-    setCfg(updated);
-    onUpdateConfig(updated);
-    setNewOp('');
+  const handleCreateUser = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUserName.trim() || !newUserPin.trim()) return;
+    onAddUser({
+      id: 'usr-' + Date.now(),
+      name: newUserName.trim(),
+      role: newUserRole,
+      pin: newUserPin.trim(),
+      active: true,
+    });
+    setNewUserName('');
+    setNewUserPin('');
   };
 
   const handleCreateSupplier = (e: React.FormEvent) => {
@@ -202,40 +209,51 @@ export const GuideAndSettings: React.FC<Props> = ({
         </div>
 
         <div className="card">
-          <h3 className="card-title">Operarios y Proveedores Locales</h3>
-          <div style={{ marginBottom: 16 }}>
+          <h3 className="card-title">Accesos Individuales (Usuarios y PIN) y Proveedores</h3>
+          <form onSubmit={handleCreateUser} style={{ marginBottom: 16 }}>
             <label style={{ fontSize: '0.84rem', fontWeight: 600 }}>
-              Operarios habilitados ({cfg.operatorNames.length})
+              Crear nuevo acceso ({state.users.length} activos)
             </label>
-            <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+            <div className="form-grid" style={{ marginTop: 6 }}>
               <input
                 type="text"
-                placeholder="Nombre y apellido..."
-                value={newOp}
-                onChange={(e) => setNewOp(e.target.value)}
-                style={{
-                  flex: 1,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                }}
+                placeholder="Nombre completo..."
+                value={newUserName}
+                onChange={(e) => setNewUserName(e.target.value)}
+                required
               />
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={handleAddOperator}
+              <select
+                value={newUserRole}
+                onChange={(e) => setNewUserRole(e.target.value as Role)}
               >
-                <Plus size={15} /> Agregar
-              </button>
+                <option value="operario">Operario</option>
+                <option value="supervisor">Supervisor</option>
+                <option value="gerente">Gerente</option>
+              </select>
+              <input
+                type="text"
+                maxLength={6}
+                placeholder="PIN (ej. 4444)"
+                value={newUserPin}
+                onChange={(e) => setNewUserPin(e.target.value)}
+                required
+              />
             </div>
-            <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {cfg.operatorNames.map((op) => (
-                <span key={op} className="badge aprobado">
-                  {op}
+            <button
+              type="submit"
+              className="btn btn-outline btn-sm"
+              style={{ marginTop: 8 }}
+            >
+              <Plus size={15} /> Crear Usuario
+            </button>
+            <div style={{ marginTop: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {state.users.map((u) => (
+                <span key={u.id} className="badge aprobado">
+                  {u.name} ({u.role} · PIN {u.pin})
                 </span>
               ))}
             </div>
-          </div>
+          </form>
 
           <form onSubmit={handleCreateSupplier}>
             <label style={{ fontSize: '0.84rem', fontWeight: 600 }}>

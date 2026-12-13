@@ -83,7 +83,7 @@ export const StockAndPallets: React.FC<Props> = ({
       </div>
 
       <div className="grid-2">
-        {role === 'empleador' && (
+        {role === 'gerente' && (
           <div className="card">
             <h3 className="card-title">
               <PackagePlus size={19} /> Ingresar Compra / Ajuste de Bolsas
@@ -138,7 +138,7 @@ export const StockAndPallets: React.FC<Props> = ({
                   <th>Cliente</th>
                   <th>Paquetes</th>
                   <th>Pallets</th>
-                  {role === 'empleador' && <th>Importe</th>}
+                  {role === 'gerente' && <th>Importe</th>}
                 </tr>
               </thead>
               <tbody>
@@ -150,7 +150,7 @@ export const StockAndPallets: React.FC<Props> = ({
                     <td>
                       {d.palletCodes.length > 0 ? d.palletCodes.join(', ') : 'Sueltos'}
                     </td>
-                    {role === 'empleador' && (
+                    {role === 'gerente' && (
                       <td>${d.totalAmount.toLocaleString('es-AR')}</td>
                     )}
                   </tr>

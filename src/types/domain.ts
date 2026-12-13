@@ -1,4 +1,12 @@
-export type Role = 'operario' | 'empleador';
+export type Role = 'operario' | 'supervisor' | 'gerente';
+
+export interface AppUser {
+  id: string;
+  name: string;
+  role: Role;
+  pin: string;
+  active: boolean;
+}
 
 export type WoodType = 'pino' | 'eucalipto' | 'mixta';
 
@@ -33,8 +41,12 @@ export interface ShavingReception {
   volumeM3: number;
   estimatedKg: number;
   humidity: HumidityLevel;
+  hasBark: boolean;
+  hasExcessDust: boolean;
   pileZone: PileZone;
   remitoNumber?: string;
+  remitoPhotoDataUrl?: string;
+  remitoAudioDataUrl?: string;
   costTotal: number;
   freightCost: number;
   notes: string;
@@ -46,11 +58,15 @@ export interface PressChecklist {
   id: string;
   timestamp: string;
   shift: ShiftType;
-  operatorName: string;
+  supervisorName: string;
+  oilLevelStatus: 'ok' | 'bajo' | 'critico';
   hydraulicOilOk: boolean;
   sealerTempOk: boolean;
   safetyGuardOk: boolean;
   bagsReady: boolean;
+  lastMaintenanceDate: string;
+  maintenanceDetail: string;
+  machineOk: boolean;
   notes: string;
 }
 
@@ -75,6 +91,31 @@ export interface PressBatch {
   employerNote?: string;
 }
 
+export interface QualitySampling {
+  id: string;
+  timestamp: string;
+  supervisorName: string;
+  shift: ShiftType;
+  sampleSize: number;
+  avgSampleWeightKg: number;
+  sealIntegrityOk: boolean;
+  compactionOk: boolean;
+  cleanMaterialOk: boolean;
+  result: 'aprobado' | 'revisar' | 'rechazado';
+  notes: string;
+}
+
+export interface ShiftClosureVerification {
+  id: string;
+  timestamp: string;
+  supervisorName: string;
+  shift: ShiftType;
+  operatorDeclaredCount: number;
+  supervisorCountedPackages: number;
+  difference: number;
+  notes: string;
+}
+
 export interface PalletRecord {
   id: string;
   palletCode: string;
@@ -97,12 +138,16 @@ export interface DispatchRecord {
   palletIds: string[];
   palletCodes: string[];
   loosePackagesCount: number;
+  orderedPackages: number;
   totalPackages: number;
   totalKg: number;
   totalAmount: number;
   freightCost: number;
   remitoNumber?: string;
   operatorName: string;
+  dispatchVerified: boolean;
+  verifiedBySupervisor?: string;
+  verifiedAt?: string;
   notes: string;
   auditStatus: AuditStatus;
   employerNote?: string;
@@ -121,7 +166,13 @@ export interface BagStockMovement {
 export interface OperatingExpense {
   id: string;
   timestamp: string;
-  category: 'energia' | 'mano_obra' | 'flete_interno' | 'film_insumos' | 'mantenimiento' | 'otros';
+  category:
+    | 'energia'
+    | 'mano_obra'
+    | 'flete_interno'
+    | 'film_insumos'
+    | 'mantenimiento'
+    | 'otros';
   detail: string;
   amount: number;
 }
@@ -160,17 +211,26 @@ export interface AppConfig {
 
 export interface AppState {
   config: AppConfig;
+  users: AppUser[];
   weather: WeatherSnapshot;
   suppliers: Supplier[];
   receptions: ShavingReception[];
   checklists: PressChecklist[];
   batches: PressBatch[];
+  samplings: QualitySampling[];
+  shiftClosures: ShiftClosureVerification[];
   pallets: PalletRecord[];
   dispatches: DispatchRecord[];
   bagMovements: BagStockMovement[];
   expenses: OperatingExpense[];
   directives: EmployerDirective[];
 }
+
+export const ROLE_LABELS: Record<Role, string> = {
+  operario: 'Operario',
+  supervisor: 'Supervisor',
+  gerente: 'Gerente',
+};
 
 export const MISIONES_CITIES: Record<string, { lat: number; lon: number }> = {
   'Oberá, Misiones': { lat: -27.486, lon: -55.12 },
