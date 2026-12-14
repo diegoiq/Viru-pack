@@ -445,9 +445,13 @@ export const OperatorWorkflow: React.FC<Props> = ({
         >
           <span className="step-num">1</span>
           <div>
-            <strong>Recepción Viruta</strong>
+            <strong>
+              {currentUser.role === 'operario' ? 'Pila en Galpón' : 'Recepción Viruta'}
+            </strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              Foto / Audio remito
+              {currentUser.role === 'operario'
+                ? `Seca: ${Math.round(stock.pileSecaKg)} kg · Oreo: ${Math.round(stock.pileOreoKg)} kg`
+                : 'Foto / Audio remito'}
             </div>
           </div>
         </button>
@@ -495,182 +499,184 @@ export const OperatorWorkflow: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* PASO 1: RECEPCIÓN CON FOTO / AUDIO / CORTEZA */}
+      {/* PASO 1: RECEPCIÓN (solo Gerente) Y PILA EN GALPÓN */}
       {step === 'recepcion' && (
-        <div className="grid-2">
-          <div className="card">
-            <h3 className="card-title">
-              <Truck size={20} /> Recepción y Descarga de Viruta
-            </h3>
-            <form onSubmit={submitReception}>
-              <div className="form-grid">
-                <div className="field">
-                  <label>De dónde viene (Aserradero)</label>
-                  <select
-                    value={supplierId}
-                    onChange={(e) => setSupplierId(e.target.value)}
-                  >
-                    {state.suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.locality})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Tipo de madera</label>
-                  <select
-                    value={woodType}
-                    onChange={(e) => setWoodType(e.target.value as WoodType)}
-                  >
-                    {Object.entries(WOOD_TYPE_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Volumen (m³)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="1"
-                    value={volumeM3}
-                    onChange={(e) => handleVolumeChange(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label>Peso estimado (kg)</label>
-                  <input
-                    type="number"
-                    min="50"
-                    value={estimatedKg}
-                    onChange={(e) => setEstimatedKg(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label>Humedad observada</label>
-                  <select
-                    value={humidity}
-                    onChange={(e) => setHumidity(e.target.value as HumidityLevel)}
-                  >
-                    {Object.entries(HUMIDITY_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>N° de Remito</label>
-                  <input
-                    type="text"
-                    value={remitoIn}
-                    onChange={(e) => setRemitoIn(e.target.value)}
-                    placeholder="Ej: R-00412"
-                  />
-                </div>
-              </div>
-
-              {/* Condiciones rápidas: Corteza / Polvillo */}
-              <div className="checklist-grid" style={{ marginTop: 12 }}>
-                <label className="check-item">
-                  <input
-                    type="checkbox"
-                    checked={hasBark}
-                    onChange={(e) => setHasBark(e.target.checked)}
-                  />
-                  Posee corteza
-                </label>
-                <label className="check-item">
-                  <input
-                    type="checkbox"
-                    checked={hasExcessDust}
-                    onChange={(e) => setHasExcessDust(e.target.checked)}
-                  />
-                  Polvillo excesivo / aserrín
-                </label>
-              </div>
-
-              {/* Foto y Audio del remito */}
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 10,
-                  marginTop: 10,
-                  padding: 12,
-                  borderRadius: 10,
-                  background: '#f8f7f3',
-                  border: '1px dashed var(--border)',
-                }}
-              >
-                <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
-                  <Camera size={16} /> Tomar / Subir Foto Remito
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handlePhotoSelect}
-                    style={{ display: 'none' }}
-                  />
-                </label>
-
-                <button
-                  type="button"
-                  className={`btn btn-sm ${isRecording ? 'btn-danger' : 'btn-outline'}`}
-                  onClick={toggleAudioRecording}
-                >
-                  {isRecording ? <Square size={15} /> : <Mic size={15} />}
-                  {isRecording ? 'Detener Audio' : 'Grabar Audio Remito'}
-                </button>
-
-                <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
-                  Adjuntar Audio
-                  <input
-                    type="file"
-                    accept="audio/*"
-                    onChange={handleAudioFile}
-                    style={{ display: 'none' }}
-                  />
-                </label>
-
-                {photoDataUrl && (
-                  <div style={{ width: '100%', marginTop: 6 }}>
-                    <img
-                      src={photoDataUrl}
-                      alt="Foto remito"
-                      style={{ maxHeight: 150, borderRadius: 8, border: '1px solid var(--border)' }}
+        <div className={currentUser.role === 'operario' ? '' : 'grid-2'}>
+          {currentUser.role !== 'operario' && (
+            <div className="card">
+              <h3 className="card-title">
+                <Truck size={20} /> Recepción y Descarga de Viruta
+              </h3>
+              <form onSubmit={submitReception}>
+                <div className="form-grid">
+                  <div className="field">
+                    <label>De dónde viene (Aserradero)</label>
+                    <select
+                      value={supplierId}
+                      onChange={(e) => setSupplierId(e.target.value)}
+                    >
+                      {state.suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.locality})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Tipo de madera</label>
+                    <select
+                      value={woodType}
+                      onChange={(e) => setWoodType(e.target.value as WoodType)}
+                    >
+                      {Object.entries(WOOD_TYPE_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Volumen (m³)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      value={volumeM3}
+                      onChange={(e) => handleVolumeChange(e.target.value)}
+                      required
                     />
                   </div>
-                )}
-
-                {audioDataUrl && (
-                  <div style={{ width: '100%', marginTop: 6 }}>
-                    <audio controls src={audioDataUrl} style={{ width: '100%' }} />
+                  <div className="field">
+                    <label>Peso estimado (kg)</label>
+                    <input
+                      type="number"
+                      min="50"
+                      value={estimatedKg}
+                      onChange={(e) => setEstimatedKg(e.target.value)}
+                      required
+                    />
                   </div>
-                )}
-              </div>
+                  <div className="field">
+                    <label>Humedad observada</label>
+                    <select
+                      value={humidity}
+                      onChange={(e) => setHumidity(e.target.value as HumidityLevel)}
+                    >
+                      {Object.entries(HUMIDITY_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>N° de Remito</label>
+                    <input
+                      type="text"
+                      value={remitoIn}
+                      onChange={(e) => setRemitoIn(e.target.value)}
+                      placeholder="Ej: R-00412"
+                    />
+                  </div>
+                </div>
 
-              <div className="field" style={{ marginTop: 12 }}>
-                <label>Comentario de descarga</label>
-                <textarea
-                  rows={2}
-                  value={recNotes}
-                  onChange={(e) => setRecNotes(e.target.value)}
-                  placeholder="Ej: Descargado en galpón norte; posee corteza en parte superior..."
-                />
-              </div>
-              <div style={{ marginTop: 14 }}>
-                <button type="submit" className="btn btn-primary">
-                  Registrar Recepción de Viruta
-                </button>
-              </div>
-            </form>
-          </div>
+                {/* Condiciones rápidas: Corteza / Polvillo */}
+                <div className="checklist-grid" style={{ marginTop: 12 }}>
+                  <label className="check-item">
+                    <input
+                      type="checkbox"
+                      checked={hasBark}
+                      onChange={(e) => setHasBark(e.target.checked)}
+                    />
+                    Posee corteza
+                  </label>
+                  <label className="check-item">
+                    <input
+                      type="checkbox"
+                      checked={hasExcessDust}
+                      onChange={(e) => setHasExcessDust(e.target.checked)}
+                    />
+                    Polvillo excesivo / aserrín
+                  </label>
+                </div>
+
+                {/* Foto y Audio del remito */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    marginTop: 10,
+                    padding: 12,
+                    borderRadius: 10,
+                    background: '#f8f7f3',
+                    border: '1px dashed var(--border)',
+                  }}
+                >
+                  <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                    <Camera size={16} /> Tomar / Subir Foto Remito
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handlePhotoSelect}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${isRecording ? 'btn-danger' : 'btn-outline'}`}
+                    onClick={toggleAudioRecording}
+                  >
+                    {isRecording ? <Square size={15} /> : <Mic size={15} />}
+                    {isRecording ? 'Detener Audio' : 'Grabar Audio Remito'}
+                  </button>
+
+                  <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                    Adjuntar Audio
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      onChange={handleAudioFile}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+
+                  {photoDataUrl && (
+                    <div style={{ width: '100%', marginTop: 6 }}>
+                      <img
+                        src={photoDataUrl}
+                        alt="Foto remito"
+                        style={{ maxHeight: 150, borderRadius: 8, border: '1px solid var(--border)' }}
+                      />
+                    </div>
+                  )}
+
+                  {audioDataUrl && (
+                    <div style={{ width: '100%', marginTop: 6 }}>
+                      <audio controls src={audioDataUrl} style={{ width: '100%' }} />
+                    </div>
+                  )}
+                </div>
+
+                <div className="field" style={{ marginTop: 12 }}>
+                  <label>Comentario de descarga</label>
+                  <textarea
+                    rows={2}
+                    value={recNotes}
+                    onChange={(e) => setRecNotes(e.target.value)}
+                    placeholder="Ej: Descargado en galpón norte; posee corteza en parte superior..."
+                  />
+                </div>
+                <div style={{ marginTop: 14 }}>
+                  <button type="submit" className="btn btn-primary">
+                    Registrar Recepción de Viruta
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           <div className="card">
             <h3 className="card-title">Pila en Galpón (Seca vs. Oreo)</h3>
