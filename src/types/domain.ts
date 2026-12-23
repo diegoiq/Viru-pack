@@ -305,7 +305,8 @@ export interface TreasuryMovement {
 
 export interface ClientPayment {
   id: string;
-  dispatchId: string;
+  dispatchId?: string;
+  isAdvance?: boolean;
   clientName: string;
   timestamp: string;
   date: string;

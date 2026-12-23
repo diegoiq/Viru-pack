@@ -1118,6 +1118,124 @@ export function App() {
     );
   };
 
+  const registerClientAdvance = (payload: {
+    clientName: string;
+    amount: number;
+    method: TreasuryMethod;
+    accountId: string;
+    date: string;
+    referenceNumber?: string;
+    notes?: string;
+  }) => {
+    if (role !== 'gerente' || payload.amount <= 0 || !payload.clientName.trim()) {
+      return;
+    }
+    const cleanClient = payload.clientName.trim();
+    const ts = buildTimestampForDate(payload.date);
+    const movId = 'mov-adv-' + Date.now();
+    const payId = 'cpay-adv-' + Date.now();
+
+    const mov: TreasuryMovement = {
+      id: movId,
+      timestamp: ts,
+      date: payload.date,
+      accountId: payload.accountId,
+      direction: 'ingreso',
+      method: payload.method,
+      category: 'cobro_cliente',
+      amount: payload.amount,
+      referenceNumber: payload.referenceNumber,
+      detail: `Anticipo / Pago a cuenta cliente ${cleanClient}`,
+      status: 'confirmado',
+      createdBy: currentUser.name,
+      notes: payload.notes,
+    };
+
+    const payment: ClientPayment = {
+      id: payId,
+      isAdvance: true,
+      clientName: cleanClient,
+      timestamp: ts,
+      date: payload.date,
+      amount: payload.amount,
+      method: payload.method,
+      accountId: payload.accountId,
+      treasuryMovementId: movId,
+      referenceNumber: payload.referenceNumber,
+      status: 'confirmado',
+      createdBy: currentUser.name,
+      notes: payload.notes,
+    };
+
+    mutateState((s) => ({
+      ...s,
+      treasuryMovements: [mov, ...(s.treasuryMovements || [])],
+      clientPayments: [payment, ...(s.clientPayments || [])],
+    }));
+
+    logAudit(
+      'REGISTRAR_COBRO_CLIENTE',
+      'Anticipo de Cliente',
+      payId,
+      `${cleanClient} · $${payload.amount.toLocaleString('es-AR')}`,
+      'Anticipo / pago a cuenta en Caja/Banco',
+      null,
+      { payment, mov }
+    );
+  };
+
+  const payResaleSupplier = (
+    purchaseIds: string[],
+    supplierName: string,
+    payFromAccountId?: string
+  ) => {
+    if (role !== 'gerente' || purchaseIds.length === 0) return;
+    const targets = (stateRef.current.resalePurchases || []).filter(
+      (rp) => purchaseIds.includes(rp.id) && rp.paymentStatus !== 'pagado'
+    );
+    if (targets.length === 0) return;
+    const totalOut = targets.reduce(
+      (s, rp) => s + (rp.totalCost || 0) + (rp.freightCost || 0),
+      0
+    );
+    const now = new Date().toISOString();
+    const mov: TreasuryMovement[] =
+      payFromAccountId && totalOut > 0
+        ? [
+            {
+              id: 'mov-rsup-' + Date.now(),
+              timestamp: now,
+              date: now.slice(0, 10),
+              accountId: payFromAccountId,
+              direction: 'egreso',
+              method: 'transferencia',
+              category: 'compra_reventa',
+              amount: totalOut,
+              detail: `Liquidación packs reventa ${supplierName} (${targets.length} compra/s)`,
+              linkedEntityType: 'resale_purchase',
+              linkedEntityId: targets[0].id,
+              status: 'confirmado',
+              createdBy: currentUser.name,
+            },
+          ]
+        : [];
+    const idSet = new Set(targets.map((t) => t.id));
+    mutateState((s) => ({
+      ...s,
+      resalePurchases: (s.resalePurchases || []).map((rp) =>
+        idSet.has(rp.id)
+          ? {
+              ...rp,
+              paymentStatus: 'pagado',
+              paidAt: now,
+              ...(payFromAccountId ? { treasuryAccountId: payFromAccountId } : {}),
+            }
+          : rp
+      ),
+      treasuryMovements: [...mov, ...(s.treasuryMovements || [])],
+    }));
+  };
+
   const addResalePurchase = (
     purchase: ResalePackPurchase,
     payFromAccountId?: string
@@ -2389,6 +2507,7 @@ export function App() {
             onAddTransferBetweenAccounts={addTransferBetweenAccounts}
             onReverseTreasuryMovement={reverseTreasuryMovement}
             onRegisterClientPayment={registerClientPayment}
+            onRegisterClientAdvance={registerClientAdvance}
             onAddInvoice={addInvoice}
             onEditInvoice={editInvoice}
             onCancelInvoice={cancelInvoice}
@@ -2441,6 +2560,7 @@ export function App() {
             onMarkBatchesPaid={markBatchesPaid}
             onMarkReceptionsPaid={markReceptionsPaid}
             onMarkFreightPaid={markFreightPaid}
+            onPayResaleSupplier={payResaleSupplier}
             onUpdateBagRate={updateBagRate}
             onEditBatch={editBatch}
             onDeleteBatch={deleteBatch}

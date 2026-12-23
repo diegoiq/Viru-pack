@@ -37,6 +37,7 @@ import {
 } from './PrintableModals';
 import { AuditLogModal } from './AuditLogModal';
 import {
+  calculateResalePayablesBySupplier,
   computeReceptionSawmillCost,
   type FinancialKPIs,
   type ReceptionOverview,
@@ -79,6 +80,11 @@ interface Props {
     payFromAccountId?: string
   ) => void;
   onMarkFreightPaid: (freightIds: string[], payFromAccountId?: string) => void;
+  onPayResaleSupplier: (
+    purchaseIds: string[],
+    supplierName: string,
+    payFromAccountId?: string
+  ) => void;
   onUpdateBagRate: (rate: number) => void;
   onEditBatch: (updated: PressBatch, reason: string) => void;
   onDeleteBatch: (id: string, reason: string) => void;
@@ -98,6 +104,7 @@ export const EmployerDashboard: React.FC<Props> = ({
   onMarkBatchesPaid,
   onMarkReceptionsPaid,
   onMarkFreightPaid,
+  onPayResaleSupplier,
   onUpdateBagRate,
   onEditBatch,
   onDeleteBatch,
@@ -124,7 +131,9 @@ export const EmployerDashboard: React.FC<Props> = ({
   const [expAccountId, setExpAccountId] = useState('');
   const [sawmillPayAccountId, setSawmillPayAccountId] = useState('');
   const [freightPayAccountId, setFreightPayAccountId] = useState('');
+  const [resalePayAccountId, setResalePayAccountId] = useState('');
   const [operatorPayAccountId, setOperatorPayAccountId] = useState('');
+  const resalePayables = calculateResalePayablesBySupplier(state);
 
   const [receiptModal, setReceiptModal] = useState<PaymentReceipt | null>(null);
   const [receptionModal, setReceptionModal] = useState<ShavingReception | null>(
@@ -1060,6 +1069,119 @@ export const EmployerDashboard: React.FC<Props> = ({
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      {/* Cuentas a Pagar Agrupadas — Proveedores de Packs (Reventa) */}
+      <div className="card">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            marginBottom: 10,
+          }}
+        >
+          <h3 className="card-title" style={{ marginBottom: 0 }}>
+            <DollarSign size={18} /> Cuentas a Pagar — Proveedores de Packs (Reventa)
+          </h3>
+          <select
+            value={resalePayAccountId}
+            onChange={(e) => setResalePayAccountId(e.target.value)}
+            style={{
+              padding: '5px 8px',
+              borderRadius: 8,
+              border: '1px solid var(--border)',
+              fontSize: '0.8rem',
+            }}
+          >
+            <option value="">Sin descontar de Tesorería</option>
+            {state.treasuryAccounts
+              .filter((a) => a.active)
+              .map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  Pagar desde: {acc.name}
+                </option>
+              ))}
+          </select>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Proveedor Reventa</th>
+                <th>Compras Pend.</th>
+                <th>Total Comprado</th>
+                <th>Saldo Pendiente ($)</th>
+                <th>Liquidar</th>
+              </tr>
+            </thead>
+            <tbody>
+              {resalePayables.length === 0 ? (
+                <tr>
+                  <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
+                    Sin compras de packs de reventa registradas aún.
+                  </td>
+                </tr>
+              ) : (
+                resalePayables.map((row) => (
+                  <tr key={row.supplierName}>
+                    <td>
+                      <strong>{row.supplierName}</strong> ({row.totalPurchasesCount} comp.)
+                    </td>
+                    <td>{row.pendingCount}</td>
+                    <td>${row.totalAmountPurchased.toLocaleString('es-AR')}</td>
+                    <td>
+                      <strong>${row.totalAmountPending.toLocaleString('es-AR')}</strong>
+                    </td>
+                    <td>
+                      {row.pendingCount > 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => {
+                            onPayResaleSupplier(
+                              row.pendingIds,
+                              row.supplierName,
+                              resalePayAccountId || undefined
+                            );
+                            notify(
+                              `Guardado: liquidación a ${row.supplierName} registrada ($${row.totalAmountPending.toLocaleString('es-AR')}).`,
+                              'success'
+                            );
+                            setSettlementModal({
+                              settlementNumber:
+                                'LIQ-R-' + String(Date.now()).slice(-4),
+                              timestamp: new Date().toISOString(),
+                              kind: 'reventa',
+                              payeeName: row.supplierName,
+                              items: (state.resalePurchases || [])
+                                .filter((rp) => row.pendingIds.includes(rp.id))
+                                .map((rp) => ({
+                                  date: new Date(rp.timestamp).toLocaleDateString(
+                                    'es-AR'
+                                  ),
+                                  description: `${rp.quantityPacks} packs (${rp.packDescription})${rp.remitoNumber ? ` · Remito ${rp.remitoNumber}` : ''}`,
+                                  amount:
+                                    (rp.totalCost || 0) + (rp.freightCost || 0),
+                                })),
+                              totalAmount: row.totalAmountPending,
+                            });
+                          }}
+                        >
+                          Liquidar
+                        </button>
+                      ) : (
+                        <span className="badge aprobado">Al día</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

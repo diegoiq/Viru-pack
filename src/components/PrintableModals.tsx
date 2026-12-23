@@ -593,7 +593,7 @@ export const ReceptionRemitoModal: React.FC<ReceptionRemitoModalProps> = ({
 export interface SettlementData {
   settlementNumber: string;
   timestamp: string;
-  kind: 'aserradero' | 'fletero';
+  kind: 'aserradero' | 'fletero' | 'reventa';
   payeeName: string;
   items: { date: string; description: string; amount: number }[];
   totalAmount: number;
@@ -613,6 +613,8 @@ export const SettlementReceiptModal: React.FC<SettlementReceiptModalProps> = ({
   const kindLabel =
     settlement.kind === 'aserradero'
       ? 'Liquidación a Aserradero / Carpintería'
+      : settlement.kind === 'reventa'
+      ? 'Liquidación a Proveedor de Packs (Reventa)'
       : 'Liquidación a Fletero / Transportista';
 
   const shareWhatsApp = () => {

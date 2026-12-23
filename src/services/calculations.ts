@@ -511,49 +511,199 @@ export function getDispatchPaymentSummary(
 export interface ClientReceivableRow {
   clientName: string;
   dispatchesCount: number;
+  paymentsCount: number;
   billed: number;
   collected: number;
-  pending: number;
+  pending: number; // > 0 debe el cliente, < 0 saldo a favor (anticipo)
 }
 
 export function calculateReceivablesSummary(state: AppState): {
   totalBilled: number;
   totalCollected: number;
   totalPending: number;
+  totalAdvancesInFavor: number;
   byClient: ClientReceivableRow[];
 } {
   const byClientMap = new Map<string, ClientReceivableRow>();
   let totalBilled = 0;
   let totalCollected = 0;
-  let totalPending = 0;
 
-  for (const d of state.dispatches) {
-    const summary = getDispatchPaymentSummary(d, state.clientPayments || []);
-    const billed = Math.max(0, d.totalAmount || 0);
-    totalBilled += billed;
-    totalCollected += summary.paidAmount;
-    totalPending += summary.pendingAmount;
-
-    const key = d.clientName.trim() || 'Cliente';
-    const existing = byClientMap.get(key) || {
-      clientName: key,
+  const getOrInit = (rawName: string): ClientReceivableRow => {
+    const clean = rawName.trim() || 'Cliente';
+    const key = clean.toLowerCase();
+    const existing = byClientMap.get(key);
+    if (existing) return existing;
+    const created: ClientReceivableRow = {
+      clientName: clean,
       dispatchesCount: 0,
+      paymentsCount: 0,
       billed: 0,
       collected: 0,
       pending: 0,
     };
-    existing.dispatchesCount += 1;
-    existing.billed += billed;
-    existing.collected += summary.paidAmount;
-    existing.pending += summary.pendingAmount;
-    byClientMap.set(key, existing);
+    byClientMap.set(key, created);
+    return created;
+  };
+
+  for (const d of state.dispatches) {
+    const billed = Math.max(0, d.totalAmount || 0);
+    totalBilled += billed;
+    const row = getOrInit(d.clientName);
+    row.dispatchesCount += 1;
+    row.billed += billed;
   }
 
-  const byClient = Array.from(byClientMap.values()).sort(
-    (a, b) => b.pending - a.pending
+  for (const p of state.clientPayments || []) {
+    if (p.status !== 'confirmado') continue;
+    const amt = Math.max(0, p.amount || 0);
+    totalCollected += amt;
+    const row = getOrInit(p.clientName);
+    row.paymentsCount += 1;
+    row.collected += amt;
+  }
+
+  let totalPending = 0;
+  let totalAdvancesInFavor = 0;
+  const byClient = Array.from(byClientMap.values()).map((row) => {
+    const pending = row.billed - row.collected;
+    if (pending > 0) totalPending += pending;
+    else if (pending < 0) totalAdvancesInFavor += Math.abs(pending);
+    return { ...row, pending };
+  });
+
+  byClient.sort((a, b) => b.pending - a.pending);
+
+  return {
+    totalBilled,
+    totalCollected,
+    totalPending,
+    totalAdvancesInFavor,
+    byClient,
+  };
+}
+
+export interface ClientStatementEntry {
+  id: string;
+  timestamp: string;
+  date: string;
+  kind: 'venta' | 'pago' | 'anticipo';
+  description: string;
+  reference?: string;
+  debit: number; // Cargo (+)
+  credit: number; // Abono (-)
+  runningBalance: number;
+}
+
+export function getClientStatement(
+  state: AppState,
+  clientName: string
+): {
+  entries: ClientStatementEntry[];
+  billed: number;
+  collected: number;
+  balance: number;
+} {
+  const targetKey = clientName.trim().toLowerCase();
+  const rawItems: Array<{
+    id: string;
+    timestamp: string;
+    date: string;
+    kind: ClientStatementEntry['kind'];
+    description: string;
+    reference?: string;
+    debit: number;
+    credit: number;
+  }> = [];
+
+  for (const d of state.dispatches) {
+    if (d.clientName.trim().toLowerCase() !== targetKey) continue;
+    if ((d.totalAmount || 0) <= 0) continue;
+    rawItems.push({
+      id: d.id,
+      timestamp: d.timestamp,
+      date: d.timestamp.slice(0, 10),
+      kind: 'venta',
+      description: `Envío ${d.totalPackages} paq. (~${d.totalKg} kg)`,
+      reference: d.remitoNumber ? `Remito ${d.remitoNumber}` : undefined,
+      debit: d.totalAmount || 0,
+      credit: 0,
+    });
+  }
+
+  for (const p of state.clientPayments || []) {
+    if (p.status !== 'confirmado') continue;
+    if (p.clientName.trim().toLowerCase() !== targetKey) continue;
+    const isAdv = Boolean(p.isAdvance || !p.dispatchId);
+    const accName =
+      state.treasuryAccounts.find((a) => a.id === p.accountId)?.name || 'Cuenta';
+    rawItems.push({
+      id: p.id,
+      timestamp: p.timestamp,
+      date: p.date,
+      kind: isAdv ? 'anticipo' : 'pago',
+      description: isAdv
+        ? `Anticipo / Pago a cuenta (${accName})`
+        : `Cobro aplicado (${accName})`,
+      reference: p.referenceNumber,
+      debit: 0,
+      credit: p.amount || 0,
+    });
+  }
+
+  rawItems.sort(
+    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
   );
 
-  return { totalBilled, totalCollected, totalPending, byClient };
+  let running = 0;
+  let billed = 0;
+  let collected = 0;
+  const entries: ClientStatementEntry[] = rawItems.map((it) => {
+    billed += it.debit;
+    collected += it.credit;
+    running += it.debit - it.credit;
+    return { ...it, runningBalance: running };
+  });
+
+  return { entries, billed, collected, balance: running };
+}
+
+export interface ResaleSupplierPayableRow {
+  supplierName: string;
+  totalPurchasesCount: number;
+  pendingCount: number;
+  pendingIds: string[];
+  totalAmountPending: number;
+  totalAmountPurchased: number;
+}
+
+export function calculateResalePayablesBySupplier(
+  state: AppState
+): ResaleSupplierPayableRow[] {
+  const map = new Map<string, ResaleSupplierPayableRow>();
+  for (const rp of state.resalePurchases || []) {
+    const clean = rp.supplierName.trim() || 'Proveedor';
+    const key = clean.toLowerCase();
+    const row = map.get(key) || {
+      supplierName: clean,
+      totalPurchasesCount: 0,
+      pendingCount: 0,
+      pendingIds: [],
+      totalAmountPending: 0,
+      totalAmountPurchased: 0,
+    };
+    const total = (rp.totalCost || 0) + (rp.freightCost || 0);
+    row.totalPurchasesCount += 1;
+    row.totalAmountPurchased += total;
+    if (rp.paymentStatus !== 'pagado' && total > 0) {
+      row.pendingCount += 1;
+      row.pendingIds.push(rp.id);
+      row.totalAmountPending += total;
+    }
+    map.set(key, row);
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.totalAmountPending - a.totalAmountPending
+  );
 }
 
 export function calculateFinancialKPIs(

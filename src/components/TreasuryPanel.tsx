@@ -9,9 +9,11 @@ import {
   Landmark,
   Pencil,
   Plus,
+  Printer,
   QrCode,
   Receipt,
   RotateCcw,
+  Share2,
   ShieldAlert,
   Upload,
   Wallet,
@@ -35,6 +37,7 @@ import {
 import {
   calculateReceivablesSummary,
   calculateTreasurySummary,
+  getClientStatement,
   getDispatchPaymentSummary,
 } from '../services/calculations';
 import {
@@ -78,6 +81,15 @@ interface Props {
     referenceNumber?: string;
     notes?: string;
   }) => void;
+  onRegisterClientAdvance: (payload: {
+    clientName: string;
+    amount: number;
+    method: TreasuryMethod;
+    accountId: string;
+    date: string;
+    referenceNumber?: string;
+    notes?: string;
+  }) => void;
   onAddInvoice: (inv: InvoiceRecord) => void;
   onEditInvoice: (updated: InvoiceRecord, reason: string) => void;
   onCancelInvoice: (invoiceId: string, reason: string) => void;
@@ -100,6 +112,7 @@ export const TreasuryPanel: React.FC<Props> = ({
   onAddTransferBetweenAccounts,
   onReverseTreasuryMovement,
   onRegisterClientPayment,
+  onRegisterClientAdvance,
   onAddInvoice,
   onEditInvoice,
   onCancelInvoice,
@@ -214,6 +227,29 @@ export const TreasuryPanel: React.FC<Props> = ({
   // Anulación con contraasiento
   const [reversingMov, setReversingMov] = useState<TreasuryMovement | null>(null);
   const [reverseReason, setReverseReason] = useState('');
+
+  // Ficha de Cuenta Corriente de Cliente + Anticipo
+  const [statementClientName, setStatementClientName] = useState<string | null>(
+    null
+  );
+  const [showAdvanceModal, setShowAdvanceModal] = useState(false);
+  const [advClientName, setAdvClientName] = useState('');
+  const [advDate, setAdvDate] = useState(getTodayIso);
+  const [advAmount, setAdvAmount] = useState('');
+  const [advMethod, setAdvMethod] = useState<TreasuryMethod>('transferencia');
+  const [advAccountId, setAdvAccountId] = useState(
+    () => bankAccounts[0]?.id || activeAccounts[0]?.id || ''
+  );
+  const [advRef, setAdvRef] = useState('');
+  const [advNotes, setAdvNotes] = useState('');
+
+  const clientStatement = useMemo(
+    () =>
+      statementClientName
+        ? getClientStatement(state, statementClientName)
+        : null,
+    [state, statementClientName]
+  );
 
   // Cobro a cliente desde Tesorería
   const [collectingDispatch, setCollectingDispatch] =
@@ -576,8 +612,10 @@ export const TreasuryPanel: React.FC<Props> = ({
             ${receivables.totalPending.toLocaleString('es-AR')}
           </div>
           <div className="kpi-sub">
-            Cobrado: ${receivables.totalCollected.toLocaleString('es-AR')} de $
-            {receivables.totalBilled.toLocaleString('es-AR')}
+            Cobrado: ${receivables.totalCollected.toLocaleString('es-AR')}
+            {receivables.totalAdvancesInFavor > 0
+              ? ` · Anticipos a favor: $${receivables.totalAdvancesInFavor.toLocaleString('es-AR')}`
+              : ` de $${receivables.totalBilled.toLocaleString('es-AR')}`}
           </div>
         </div>
 
@@ -1505,9 +1543,36 @@ export const TreasuryPanel: React.FC<Props> = ({
         </div>
 
         <div className="card" style={{ marginBottom: 0 }}>
-          <h3 className="card-title">
-            <Wallet size={18} /> Resumen Cuenta Corriente por Cliente
-          </h3>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 10,
+            }}
+          >
+            <h3 className="card-title" style={{ marginBottom: 0 }}>
+              <Wallet size={18} /> Resumen Cuenta Corriente por Cliente
+            </h3>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => {
+                setAdvClientName('');
+                setAdvAmount('');
+                setAdvRef('');
+                setAdvNotes('');
+                setAdvAccountId(
+                  bankAccounts[0]?.id || activeAccounts[0]?.id || ''
+                );
+                setShowAdvanceModal(true);
+              }}
+            >
+              <Plus size={14} /> Anticipo / Pago a Cuenta
+            </button>
+          </div>
           <div className="table-wrap">
             <table>
               <thead>
@@ -1516,36 +1581,47 @@ export const TreasuryPanel: React.FC<Props> = ({
                   <th>Facturado</th>
                   <th>Cobrado</th>
                   <th>Saldo</th>
+                  <th>Ficha</th>
                 </tr>
               </thead>
               <tbody>
                 {receivables.byClient.length === 0 ? (
                   <tr>
-                    <td colSpan={4} style={{ color: 'var(--text-muted)' }}>
-                      Sin ventas registradas aún.
+                    <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
+                      Sin ventas ni anticipos registrados aún.
                     </td>
                   </tr>
                 ) : (
                   receivables.byClient.map((row) => (
                     <tr key={row.clientName}>
                       <td>
-                        <strong>{row.clientName}</strong> ({row.dispatchesCount})
+                        <strong>{row.clientName}</strong> ({row.dispatchesCount} v. / {row.paymentsCount} p.)
                       </td>
                       <td>${row.billed.toLocaleString('es-AR')}</td>
                       <td style={{ color: 'var(--success)' }}>
                         ${row.collected.toLocaleString('es-AR')}
                       </td>
                       <td>
-                        <strong
-                          style={{
-                            color:
-                              row.pending > 0
-                                ? 'var(--warning)'
-                                : 'var(--success)',
-                          }}
+                        {row.pending > 0 ? (
+                          <strong style={{ color: 'var(--warning)' }}>
+                            Debe ${row.pending.toLocaleString('es-AR')}
+                          </strong>
+                        ) : row.pending < 0 ? (
+                          <strong style={{ color: 'var(--info)' }}>
+                            A favor ${Math.abs(row.pending).toLocaleString('es-AR')}
+                          </strong>
+                        ) : (
+                          <span className="badge aprobado">Al día</span>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline"
+                          onClick={() => setStatementClientName(row.clientName)}
                         >
-                          ${row.pending.toLocaleString('es-AR')}
-                        </strong>
+                          <Eye size={13} /> Ver Ficha
+                        </button>
                       </td>
                     </tr>
                   ))
@@ -2336,6 +2412,323 @@ export const TreasuryPanel: React.FC<Props> = ({
                 </button>
                 <button type="submit" className="btn btn-primary btn-sm">
                   Confirmar Cobro
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Ficha / Extracto de Cuenta Corriente por Cliente */}
+      {statementClientName && clientStatement && (
+        <div className="modal-backdrop">
+          <div className="modal-box" style={{ maxWidth: 740 }}>
+            <div
+              className="no-print"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginBottom: 10,
+              }}
+            >
+              <strong style={{ color: 'var(--primary)', fontSize: '1.05rem' }}>
+                Estado de Cuenta Corriente — {statementClientName}
+              </strong>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => {
+                    const bal = clientStatement.balance;
+                    const balLine =
+                      bal > 0
+                        ? `*Saldo pendiente a abonar: $${bal.toLocaleString('es-AR')}*`
+                        : bal < 0
+                        ? `*Saldo a favor (Anticipo): $${Math.abs(bal).toLocaleString('es-AR')}*`
+                        : '*Cuenta al día ($0)*';
+                    const lines = [
+                      `*ESTADO DE CUENTA CORRIENTE*`,
+                      `Empresa: ${state.config.companyName}`,
+                      `Cliente: *${statementClientName}*`,
+                      `Facturado: $${clientStatement.billed.toLocaleString('es-AR')}`,
+                      `Pagado / Anticipos: $${clientStatement.collected.toLocaleString('es-AR')}`,
+                      balLine,
+                      '',
+                      'Últimos movimientos:',
+                      ...clientStatement.entries.slice(-10).map((e) => {
+                        const d = new Date(e.timestamp).toLocaleDateString('es-AR');
+                        const amt =
+                          e.debit > 0
+                            ? `+$${e.debit.toLocaleString('es-AR')}`
+                            : `-$${e.credit.toLocaleString('es-AR')}`;
+                        return `• ${d} | ${e.description} | ${amt} (Saldo: $${e.runningBalance.toLocaleString('es-AR')})`;
+                      }),
+                    ].join('\n');
+                    window.open(
+                      `https://wa.me/?text=${encodeURIComponent(lines)}`,
+                      '_blank',
+                      'noopener,noreferrer'
+                    );
+                  }}
+                >
+                  <Share2 size={14} /> Enviar WhatsApp
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => window.print()}
+                >
+                  <Printer size={14} /> Imprimir
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setStatementClientName(null)}
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                gap: 14,
+                flexWrap: 'wrap',
+                padding: 10,
+                borderRadius: 8,
+                background: '#f8faf8',
+                border: '1px solid var(--border)',
+                marginBottom: 12,
+                fontSize: '0.88rem',
+              }}
+            >
+              <div>
+                Facturado: <strong>${clientStatement.billed.toLocaleString('es-AR')}</strong>
+              </div>
+              <div>
+                Cobrado / Anticipos:{' '}
+                <strong style={{ color: 'var(--success)' }}>
+                  ${clientStatement.collected.toLocaleString('es-AR')}
+                </strong>
+              </div>
+              <div>
+                {clientStatement.balance > 0 ? (
+                  <>
+                    Saldo Pendiente:{' '}
+                    <strong style={{ color: 'var(--warning)' }}>
+                      ${clientStatement.balance.toLocaleString('es-AR')}
+                    </strong>
+                  </>
+                ) : clientStatement.balance < 0 ? (
+                  <>
+                    Saldo a Favor (Anticipo):{' '}
+                    <strong style={{ color: 'var(--info)' }}>
+                      ${Math.abs(clientStatement.balance).toLocaleString('es-AR')}
+                    </strong>
+                  </>
+                ) : (
+                  <strong style={{ color: 'var(--success)' }}>Al día ($0)</strong>
+                )}
+              </div>
+            </div>
+
+            <div className="table-wrap" style={{ maxHeight: 400, overflowY: 'auto' }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Detalle / Referencia</th>
+                    <th>Cargo (+)</th>
+                    <th>Abono (-)</th>
+                    <th>Saldo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {clientStatement.entries.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
+                        Sin movimientos registrados para este cliente.
+                      </td>
+                    </tr>
+                  ) : (
+                    clientStatement.entries.map((entry) => (
+                      <tr key={entry.id}>
+                        <td>{new Date(entry.timestamp).toLocaleDateString('es-AR')}</td>
+                        <td>
+                          <strong>{entry.description}</strong>
+                          {entry.reference && (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                              {entry.reference}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          {entry.debit > 0
+                            ? `$${entry.debit.toLocaleString('es-AR')}`
+                            : '-'}
+                        </td>
+                        <td style={{ color: 'var(--success)' }}>
+                          {entry.credit > 0
+                            ? `$${entry.credit.toLocaleString('es-AR')}`
+                            : '-'}
+                        </td>
+                        <td>
+                          <strong>
+                            {entry.runningBalance < 0
+                              ? `-$${Math.abs(entry.runningBalance).toLocaleString('es-AR')} (a favor)`
+                              : `$${entry.runningBalance.toLocaleString('es-AR')}`}
+                          </strong>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Registrar Anticipo / Pago a Cuenta */}
+      {showAdvanceModal && (
+        <div className="modal-backdrop">
+          <div className="modal-box" style={{ maxWidth: 460 }}>
+            <h3 style={{ marginTop: 0, color: 'var(--primary)' }}>
+              <Wallet size={18} /> Registrar Anticipo / Pago a Cuenta
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+              Acredita un pago adelantado o seña de un cliente en Caja/Banco y suma a su saldo a favor en Cuenta Corriente.
+            </p>
+            <form
+              className="form-stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const amt = Number(advAmount) || 0;
+                if (!advClientName.trim() || amt <= 0 || !advAccountId) {
+                  notify(
+                    'Completá cliente, importe (> $0) y cuenta destino.',
+                    'error'
+                  );
+                  return;
+                }
+                onRegisterClientAdvance({
+                  clientName: advClientName.trim(),
+                  amount: amt,
+                  method: advMethod,
+                  accountId: advAccountId,
+                  date: advDate,
+                  referenceNumber: advRef.trim() || undefined,
+                  notes: advNotes.trim() || undefined,
+                });
+                setShowAdvanceModal(false);
+                notify(
+                  `Guardado: anticipo de ${advClientName.trim()} ($${amt.toLocaleString('es-AR')}) registrado.`,
+                  'success'
+                );
+              }}
+            >
+              <div className="field">
+                <label>Cliente</label>
+                <input
+                  type="text"
+                  list="known-clients-list"
+                  value={advClientName}
+                  onChange={(e) => setAdvClientName(e.target.value)}
+                  placeholder="Nombre del cliente..."
+                  required
+                />
+                <datalist id="known-clients-list">
+                  {receivables.byClient.map((c) => (
+                    <option key={c.clientName} value={c.clientName} />
+                  ))}
+                </datalist>
+              </div>
+              <div className="subgrid-2">
+                <div className="field">
+                  <label>Fecha</label>
+                  <input
+                    type="date"
+                    value={advDate}
+                    onChange={(e) => setAdvDate(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Importe (ARS $)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={advAmount}
+                    onChange={(e) => setAdvAmount(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="subgrid-2">
+                <div className="field">
+                  <label>Medio de pago</label>
+                  <select
+                    value={advMethod}
+                    onChange={(e) =>
+                      setAdvMethod(e.target.value as TreasuryMethod)
+                    }
+                  >
+                    {(
+                      Object.keys(TREASURY_METHOD_LABELS) as TreasuryMethod[]
+                    ).map((k) => (
+                      <option key={k} value={k}>
+                        {TREASURY_METHOD_LABELS[k]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Acreditar en (Banco / Caja)</label>
+                  <select
+                    value={advAccountId}
+                    onChange={(e) => setAdvAccountId(e.target.value)}
+                    required
+                  >
+                    {activeAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label>N° Comprobante / Ref. (opc.)</label>
+                <input
+                  type="text"
+                  value={advRef}
+                  onChange={(e) => setAdvRef(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Observación (opc.)</label>
+                <input
+                  type="text"
+                  value={advNotes}
+                  onChange={(e) => setAdvNotes(e.target.value)}
+                  placeholder="Ej: Seña por pedido próxima semana..."
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setShowAdvanceModal(false)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm">
+                  Registrar Anticipo
                 </button>
               </div>
             </form>
