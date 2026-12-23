@@ -1,369 +1,177 @@
-import type { AppState } from '../types/domain';
+import type {
+  AppState,
+  FiscalProfile,
+  InvoiceDirection,
+  InvoiceRecord,
+} from '../types/domain';
 
-const STORAGE_KEY = 'virutacontrol_misiones_v3';
+export function createDefaultFiscalProfile(): FiscalProfile {
+  return {
+    cuitEmpresa: '',
+    razonSocial: 'ViruPack',
+    taxCondition: 'responsable_inscripto',
+    defaultVatRate: 21,
+    monotributoAnnualLimit: 68000000,
+    iibbRatePct: 3.5,
+    chequeTaxCreditPct: 33,
+    puntoVentaAfip: '00001',
+    ingresosBrutosNro: '',
+    hasMiPymeCert: false,
+    customLinks: [
+      {
+        id: 'lnk-arca',
+        label: 'ARCA / AFIP (Clave Fiscal)',
+        url: 'https://auth.afip.gob.ar/contribuyente_/login.xhtml',
+      },
+      {
+        id: 'lnk-portal-iva',
+        label: 'Portal IVA (Libro IVA Digital)',
+        url: 'https://portaliva.afip.gob.ar/',
+      },
+      {
+        id: 'lnk-atm-misiones',
+        label: 'ATM Misiones (Rentas / IIBB)',
+        url: 'https://www.atm.misiones.gob.ar/',
+      },
+    ],
+  };
+}
 
-function hoursAgo(hours: number): string {
-  return new Date(Date.now() - hours * 3600 * 1000).toISOString();
+const STORAGE_KEY = 'virutacontrol_clean_v1';
+const SYNC_REV_KEY = 'virutacontrol_sync_rev_v1';
+const SYNC_CLEARED_KEY = 'virutacontrol_sync_cleared_v1';
+
+export interface SharedStateEnvelope {
+  revision: number;
+  updatedAt: number;
+  clearedAt: number;
+  state: AppState | null;
 }
 
 export function createInitialState(): AppState {
   return {
     config: {
-      companyName: 'Viruta Misiones SRL',
-      location: 'Oberá / Zona Centro, Misiones',
+      companyName: 'ViruPack',
+      location: 'Misiones',
       weatherCity: 'Oberá, Misiones',
       packagesPerPallet: 30,
+      minPackageWeightKg: 13,
+      maxPackageWeightKg: 15,
       bulkDensityKgPerM3: 140,
       lowBagsThreshold: 180,
       lowRawKgThreshold: 1800,
-      bagUnitCost: 320,
-      defaultSalePricePerPkg: 3800,
+      bagUnitCost: 0,
+      ratePerCompletedBag: 0,
+      defaultSalePricePerPkg: 0,
       employerPin: '1234',
-      operatorNames: ['Carlos Benítez', 'Marcos Silva', 'Juan Aquino'],
+      operatorNames: [],
+      formatWeights: {
+        compacto_15kg: 14,
+        estandar_20kg: 14,
+        jumbo_25kg: 14,
+      },
+      fiscalProfile: createDefaultFiscalProfile(),
     },
     users: [
       {
-        id: 'usr-op1',
-        name: 'Carlos Benítez',
-        role: 'operario',
-        pin: '1111',
-        active: true,
-      },
-      {
-        id: 'usr-op2',
-        name: 'Marcos Silva',
-        role: 'operario',
-        pin: '2222',
-        active: true,
-      },
-      {
-        id: 'usr-op3',
-        name: 'Juan Aquino',
-        role: 'operario',
-        pin: '3333',
+        id: 'usr-ger1',
+        name: 'Gerente',
+        role: 'gerente',
+        pin: '1234',
         active: true,
       },
       {
         id: 'usr-sup1',
-        name: 'Luis Méndez (Supervisor)',
+        name: 'Supervisor',
         role: 'supervisor',
         pin: '5555',
         active: true,
       },
       {
-        id: 'usr-ger1',
-        name: 'Gerente / Dueño',
-        role: 'gerente',
-        pin: '1234',
+        id: 'usr-op1',
+        name: 'Operario 1',
+        role: 'operario',
+        pin: '1111',
         active: true,
       },
     ],
     weather: {
       city: 'Oberá, Misiones',
-      relativeHumidityPct: 74,
-      tempC: 26.5,
+      relativeHumidityPct: 70,
+      tempC: 25,
       precipitationMm: 0,
-      updatedAt: hoursAgo(1),
-      source: 'pronostico',
+      updatedAt: new Date().toISOString(),
+      source: 'manual',
     },
-    suppliers: [
+    suppliers: [],
+    freightCarriers: [],
+    receptions: [],
+    freightRecords: [],
+    checklists: [],
+    batches: [],
+    samplings: [],
+    shiftClosures: [],
+    pallets: [],
+    dispatches: [],
+    paymentReceipts: [],
+    bagMovements: [],
+    expenses: [],
+    directives: [],
+    treasuryAccounts: [
       {
-        id: 'sup-1',
-        name: 'Aserradero San Vicente',
-        locality: 'San Vicente, Misiones',
-        woodTypes: ['pino', 'mixta'],
+        id: 'acc-caja-1',
+        name: 'Caja Efectivo',
+        type: 'caja',
+        initialBalance: 0,
         active: true,
+        createdAt: new Date().toISOString(),
       },
       {
-        id: 'sup-2',
-        name: 'Maderas Oberá SRL',
-        locality: 'Oberá, Misiones',
-        woodTypes: ['pino', 'eucalipto'],
+        id: 'acc-banco-1',
+        name: 'Banco Principal',
+        type: 'banco',
+        bankName: 'Banco Principal',
+        initialBalance: 0,
         active: true,
-      },
-      {
-        id: 'sup-3',
-        name: 'Aserradero El Soberbio',
-        locality: 'El Soberbio, Misiones',
-        woodTypes: ['eucalipto', 'mixta'],
-        active: true,
+        createdAt: new Date().toISOString(),
       },
     ],
-    receptions: [
-      {
-        id: 'rec-1',
-        timestamp: hoursAgo(72),
-        supplierId: 'sup-1',
-        operatorName: 'Carlos Benítez',
-        woodType: 'pino',
-        volumeM3: 22,
-        estimatedKg: 3080,
-        humidity: 'seca',
-        hasBark: false,
-        hasExcessDust: false,
-        pileZone: 'seca_prensa',
-        remitoNumber: 'R-00124',
-        costTotal: 280000,
-        freightCost: 45000,
-        notes: 'Viruta de cepilladora, bien seca y limpia. Descarga en sector norte.',
-        auditStatus: 'aprobado',
-        employerNote: 'Buen rendimiento de este lote.',
+    treasuryMovements: [],
+    clientPayments: [],
+    resalePurchases: [],
+    invoices: [],
+    afipPeriods: [],
+  };
+}
+
+export function normalizeAppState(parsed: Partial<AppState> | null | undefined): AppState {
+  const initial = createInitialState();
+  if (!parsed || typeof parsed !== 'object') return initial;
+  const treasuryAccounts =
+    Array.isArray(parsed.treasuryAccounts) && parsed.treasuryAccounts.length > 0
+      ? parsed.treasuryAccounts
+      : initial.treasuryAccounts;
+  return {
+    ...initial,
+    ...parsed,
+    config: {
+      ...initial.config,
+      ...(parsed.config || {}),
+      minPackageWeightKg: parsed.config?.minPackageWeightKg ?? 13,
+      maxPackageWeightKg: parsed.config?.maxPackageWeightKg ?? 15,
+      fiscalProfile: {
+        ...createDefaultFiscalProfile(),
+        ...(parsed.config?.fiscalProfile || {}),
       },
-      {
-        id: 'rec-2',
-        timestamp: hoursAgo(30),
-        supplierId: 'sup-2',
-        operatorName: 'Marcos Silva',
-        woodType: 'eucalipto',
-        volumeM3: 18,
-        estimatedKg: 2650,
-        humidity: 'media',
-        hasBark: true,
-        hasExcessDust: false,
-        pileZone: 'seca_prensa',
-        remitoNumber: 'R-00881',
-        costTotal: 225000,
-        freightCost: 30000,
-        notes: 'Posee algo de corteza en la parte superior.',
-        auditStatus: 'aprobado',
-      },
-      {
-        id: 'rec-3',
-        timestamp: hoursAgo(6),
-        supplierId: 'sup-3',
-        operatorName: 'Carlos Benítez',
-        woodType: 'mixta',
-        volumeM3: 16,
-        estimatedKg: 2320,
-        humidity: 'humeda',
-        hasBark: false,
-        hasExcessDust: true,
-        pileZone: 'oreo',
-        remitoNumber: 'R-00319',
-        costTotal: 185000,
-        freightCost: 52000,
-        notes: 'Llegó con humedad por lluvia en ruta. Se extendió en Sector Oreo.',
-        auditStatus: 'pendiente',
-      },
-    ],
-    checklists: [
-      {
-        id: 'chk-1',
-        timestamp: hoursAgo(26),
-        shift: 'mañana',
-        supervisorName: 'Luis Méndez (Supervisor)',
-        oilLevelStatus: 'ok',
-        hydraulicOilOk: true,
-        sealerTempOk: true,
-        safetyGuardOk: true,
-        bagsReady: true,
-        lastMaintenanceDate: new Date(Date.now() - 12 * 86400 * 1000)
-          .toISOString()
-          .slice(0, 10),
-        maintenanceDetail: 'Cambio de filtro hidráulico y teflón selladora',
-        machineOk: true,
-        notes: 'Presión hidráulica estable en 180 bar.',
-      },
-    ],
-    batches: [
-      {
-        id: 'bat-1',
-        timestamp: hoursAgo(24),
-        shift: 'mañana',
-        operatorName: 'Carlos Benítez',
-        woodType: 'pino',
-        packageFormat: 'estandar_20kg',
-        targetMarket: 'equinos',
-        packagesProduced: 92,
-        avgWeightKg: 20.2,
-        bagsUsed: 95,
-        bagsBroken: 3,
-        rawKgConsumed: 1960,
-        machineHours: 4.5,
-        downtimeMinutes: 15,
-        downtimeReason: 'Limpieza de tolva',
-        notes: 'Sellado firme, paquetes parejos.',
-        auditStatus: 'aprobado',
-      },
-      {
-        id: 'bat-2',
-        timestamp: hoursAgo(18),
-        shift: 'tarde',
-        operatorName: 'Marcos Silva',
-        woodType: 'eucalipto',
-        packageFormat: 'jumbo_25kg',
-        targetMarket: 'aves',
-        packagesProduced: 64,
-        avgWeightKg: 24.8,
-        bagsUsed: 68,
-        bagsBroken: 4,
-        rawKgConsumed: 1710,
-        machineHours: 4.0,
-        downtimeMinutes: 25,
-        downtimeReason: 'Ajuste de temperatura en termoselladora',
-        notes: 'Se subió 10°C la resistencia por bolsa más gruesa.',
-        auditStatus: 'aprobado',
-      },
-      {
-        id: 'bat-3',
-        timestamp: hoursAgo(3),
-        shift: 'mañana',
-        operatorName: 'Juan Aquino',
-        woodType: 'pino',
-        packageFormat: 'estandar_20kg',
-        targetMarket: 'equinos',
-        packagesProduced: 54,
-        avgWeightKg: 19.9,
-        bagsUsed: 55,
-        bagsBroken: 1,
-        rawKgConsumed: 1120,
-        machineHours: 2.5,
-        downtimeMinutes: 0,
-        downtimeReason: '',
-        notes: 'Turno ágil, sin trabas en cámara rectangular.',
-        auditStatus: 'pendiente',
-      },
-    ],
-    samplings: [
-      {
-        id: 'smp-1',
-        timestamp: hoursAgo(23),
-        supervisorName: 'Luis Méndez (Supervisor)',
-        shift: 'mañana',
-        sampleSize: 6,
-        avgSampleWeightKg: 20.1,
-        sealIntegrityOk: true,
-        compactionOk: true,
-        cleanMaterialOk: true,
-        result: 'aprobado',
-        notes: 'Muestreo cada 15 paquetes. Sellado firme y compactación pareja.',
-      },
-    ],
-    shiftClosures: [
-      {
-        id: 'cls-1',
-        timestamp: hoursAgo(22),
-        supervisorName: 'Luis Méndez (Supervisor)',
-        shift: 'mañana',
-        operatorDeclaredCount: 92,
-        supervisorCountedPackages: 92,
-        difference: 0,
-        notes: 'Conteo físico en estiba coincide 100% con lo cargado por Carlos.',
-      },
-    ],
-    pallets: [
-      {
-        id: 'pal-1',
-        palletCode: 'PAL-2026-001',
-        createdAt: hoursAgo(24),
-        operatorName: 'Carlos Benítez',
-        packageFormat: 'estandar_20kg',
-        targetMarket: 'equinos',
-        packagesCount: 30,
-        maxCapacity: 30,
-        zone: 'Zona A - Equinos',
-        status: 'despachado',
-        notes: 'Entregado completo a Haras El Guazú.',
-      },
-      {
-        id: 'pal-2',
-        palletCode: 'PAL-2026-002',
-        createdAt: hoursAgo(22),
-        operatorName: 'Carlos Benítez',
-        packageFormat: 'estandar_20kg',
-        targetMarket: 'equinos',
-        packagesCount: 30,
-        maxCapacity: 30,
-        zone: 'Zona A - Equinos',
-        status: 'estibado',
-        notes: 'Pallet envuelto con film stretch.',
-      },
-      {
-        id: 'pal-3',
-        palletCode: 'PAL-2026-003',
-        createdAt: hoursAgo(18),
-        operatorName: 'Marcos Silva',
-        packageFormat: 'jumbo_25kg',
-        targetMarket: 'aves',
-        packagesCount: 30,
-        maxCapacity: 30,
-        zone: 'Zona B - Avícola',
-        status: 'estibado',
-        notes: 'Listo para retiro de granja.',
-      },
-      {
-        id: 'pal-4',
-        palletCode: 'PAL-2026-004',
-        createdAt: hoursAgo(3),
-        operatorName: 'Juan Aquino',
-        packageFormat: 'estandar_20kg',
-        targetMarket: 'equinos',
-        packagesCount: 24,
-        maxCapacity: 30,
-        zone: 'Zona C - Prensa',
-        status: 'armando',
-        notes: 'Faltan 6 paquetes para completar estiba.',
-      },
-    ],
-    dispatches: [
-      {
-        id: 'dis-1',
-        timestamp: hoursAgo(12),
-        clientName: 'Haras El Guazú (Posadas)',
-        clientType: 'haras',
-        palletIds: ['pal-1'],
-        palletCodes: ['PAL-2026-001'],
-        loosePackagesCount: 0,
-        orderedPackages: 30,
-        totalPackages: 30,
-        totalKg: 606,
-        totalAmount: 114000,
-        freightCost: 28000,
-        remitoNumber: '00412',
-        operatorName: 'Carlos Benítez',
-        dispatchVerified: true,
-        verifiedBySupervisor: 'Luis Méndez (Supervisor)',
-        verifiedAt: hoursAgo(11),
-        notes: 'Retiró flete coordinado.',
-        auditStatus: 'aprobado',
-      },
-    ],
-    bagMovements: [
-      {
-        id: 'bag-1',
-        timestamp: hoursAgo(96),
-        type: 'compra',
-        quantity: 600,
-        detail: 'Compra inicial bolsas termocontraíbles 120 micrones',
-        costTotal: 192000,
-        userName: 'Gerente / Dueño',
-      },
-    ],
-    expenses: [
-      {
-        id: 'exp-1',
-        timestamp: hoursAgo(48),
-        category: 'energia',
-        detail: 'Consumo eléctrico semanal prensa hidráulica y selladora',
-        amount: 65000,
-      },
-      {
-        id: 'exp-2',
-        timestamp: hoursAgo(24),
-        category: 'mano_obra',
-        detail: 'Jornales turno producción',
-        amount: 140000,
-      },
-    ],
-    directives: [
-      {
-        id: 'dir-1',
-        timestamp: hoursAgo(5),
-        message:
-          'Priorizar viruta seca de San Vicente para los pedidos de Haras. Dejar el lote húmedo de El Soberbio en Sector Oreo.',
-        priority: 'urgente',
-      },
-    ],
+    },
+    freightCarriers: parsed.freightCarriers ?? initial.freightCarriers,
+    freightRecords: parsed.freightRecords ?? initial.freightRecords,
+    treasuryAccounts,
+    treasuryMovements: parsed.treasuryMovements ?? [],
+    clientPayments: parsed.clientPayments ?? [],
+    resalePurchases: parsed.resalePurchases ?? [],
+    invoices: parsed.invoices ?? [],
+    afipPeriods: parsed.afipPeriods ?? [],
   };
 }
 
@@ -375,17 +183,143 @@ export function loadAppState(): AppState {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
       return initial;
     }
-    return JSON.parse(raw) as AppState;
+    const parsed = JSON.parse(raw) as Partial<AppState>;
+    return normalizeAppState(parsed);
   } catch {
     return createInitialState();
   }
 }
 
-export function saveAppState(state: AppState): void {
+export function getLocalSyncMeta(): { revision: number; clearedAt: number } {
+  return {
+    revision: Number(localStorage.getItem(SYNC_REV_KEY)) || 0,
+    clearedAt: Number(localStorage.getItem(SYNC_CLEARED_KEY)) || 0,
+  };
+}
+
+export function setLocalSyncMeta(revision: number, clearedAt: number): void {
+  try {
+    localStorage.setItem(SYNC_REV_KEY, String(revision));
+    localStorage.setItem(SYNC_CLEARED_KEY, String(clearedAt));
+  } catch {
+    // ignore storage meta write error
+  }
+}
+
+export function hasAnyRecords(s: AppState): boolean {
+  return (
+    s.receptions.length > 0 ||
+    s.freightRecords.length > 0 ||
+    s.batches.length > 0 ||
+    s.pallets.length > 0 ||
+    s.dispatches.length > 0 ||
+    s.suppliers.length > 0 ||
+    s.freightCarriers.length > 0 ||
+    s.bagMovements.length > 0 ||
+    s.expenses.length > 0 ||
+    s.checklists.length > 0 ||
+    s.samplings.length > 0 ||
+    s.shiftClosures.length > 0 ||
+    s.directives.length > 0 ||
+    s.treasuryMovements.length > 0 ||
+    s.clientPayments.length > 0 ||
+    s.resalePurchases.length > 0 ||
+    s.invoices.length > 0 ||
+    s.afipPeriods.length > 0
+  );
+}
+
+export async function fetchSharedState(): Promise<SharedStateEnvelope | null> {
+  try {
+    const res = await fetch(`/api/state?t=${Date.now()}`, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'ngrok-skip-browser-warning': '1',
+      },
+    });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('virupak-session-expired'));
+      return null;
+    }
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) return null;
+    const data = (await res.json()) as {
+      revision?: number;
+      updatedAt?: number;
+      clearedAt?: number;
+      state?: Partial<AppState> | null;
+    };
+    return {
+      revision: Number(data.revision) || 0,
+      updatedAt: Number(data.updatedAt) || 0,
+      clearedAt: Number(data.clearedAt) || 0,
+      state: data.state ? normalizeAppState(data.state) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function pushSharedState(
+  state: AppState,
+  options?: {
+    baseRevision?: number;
+    forceReplace?: boolean;
+    markCleared?: boolean;
+  }
+): Promise<SharedStateEnvelope | null> {
+  try {
+    const res = await fetch('/api/state', {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'ngrok-skip-browser-warning': '1',
+      },
+      body: JSON.stringify({
+        baseRevision: options?.baseRevision ?? 0,
+        forceReplace: Boolean(options?.forceReplace),
+        markCleared: Boolean(options?.markCleared),
+        state,
+      }),
+    });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('virupak-session-expired'));
+      return null;
+    }
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) return null;
+    const data = (await res.json()) as {
+      revision?: number;
+      updatedAt?: number;
+      clearedAt?: number;
+      state?: Partial<AppState> | null;
+    };
+    return {
+      revision: Number(data.revision) || 0,
+      updatedAt: Number(data.updatedAt) || 0,
+      clearedAt: Number(data.clearedAt) || 0,
+      state: data.state ? normalizeAppState(data.state) : state,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveAppState(state: AppState): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch (err) {
     console.error('Error guardando estado local:', err);
+    return false;
   }
 }
 
@@ -449,6 +383,61 @@ export function exportBatchesAsCsv(state: AppState): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = `produccion-viruta-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function exportIvaBookCsv(
+  invoices: InvoiceRecord[],
+  period: string,
+  direction: InvoiceDirection,
+  companyName: string
+): void {
+  const header = [
+    'Periodo',
+    'Fecha',
+    'TipoComprobante',
+    'NumeroComprobante',
+    'CUIT',
+    'Contraparte',
+    'NetoGravado',
+    'IVA',
+    'NoGravadoExento',
+    'Percepciones',
+    'Total',
+    'CAE',
+  ].join(';');
+
+  const rows = invoices.map((inv) => {
+    const sign = inv.invoiceKind === 'Nota de Crédito' ? -1 : 1;
+    const net = (inv.netAmount || 0) * sign;
+    const vat = (inv.vatAmount || 0) * sign;
+    const ex = (inv.exemptAmount || 0) * sign;
+    const perc = (inv.perceptionsAmount || 0) * sign;
+    const tot = (inv.totalAmount || 0) * sign;
+    return [
+      inv.imputationPeriod || period,
+      inv.date,
+      inv.invoiceKind,
+      inv.invoiceNumber,
+      inv.cuit || '',
+      `"${inv.counterpartyName.replace(/"/g, '""')}"`,
+      net.toFixed(2),
+      vat.toFixed(2),
+      ex.toFixed(2),
+      perc.toFixed(2),
+      tot.toFixed(2),
+      inv.cae || '',
+    ].join(';');
+  });
+
+  const csv = '\uFEFF' + [header, ...rows].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const slug = companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  a.download = `${slug}-libro-iva-${direction}-${period}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }

@@ -1,23 +1,26 @@
 import React, { useState } from 'react';
 import {
-  CheckCircle2,
+  AlertTriangle,
   ClipboardCheck,
+  FileText,
   PackageCheck,
   Scale,
-  ShieldCheck,
-  Truck,
   Wrench,
 } from 'lucide-react';
+import { ReceptionRemitoModal } from './PrintableModals';
 import {
   type AppState,
   type AppUser,
-  HUMIDITY_LABELS,
+  FREIGHT_OWNER_LABELS,
   type PressChecklist,
   type QualitySampling,
+  type ShavingReception,
   type ShiftClosureVerification,
   type ShiftType,
   WOOD_TYPE_LABELS,
 } from '../types/domain';
+import { getConfiguredPackageWeightRange } from '../services/calculations';
+import { useToast } from './ToastNotification';
 
 interface Props {
   state: AppState;
@@ -25,10 +28,9 @@ interface Props {
   onAddChecklist: (c: PressChecklist) => void;
   onAddSampling: (s: QualitySampling) => void;
   onAddShiftClosure: (c: ShiftClosureVerification) => void;
-  onVerifyDispatch: (dispatchId: string, supervisorName: string) => void;
 }
 
-type SupTab = 'maquina' | 'muestreo' | 'cierre' | 'despachos' | 'recepciones';
+type SupTab = 'maquina' | 'muestreo' | 'cierre' | 'recepciones';
 
 export const SupervisorPanel: React.FC<Props> = ({
   state,
@@ -36,13 +38,18 @@ export const SupervisorPanel: React.FC<Props> = ({
   onAddChecklist,
   onAddSampling,
   onAddShiftClosure,
-  onVerifyDispatch,
 }) => {
+  const { notify } = useToast();
   const [supTab, setSupTab] = useState<SupTab>('maquina');
-  const [toast, setToast] = useState<string | null>(null);
+  const [remitoModalReception, setRemitoModalReception] =
+    useState<ShavingReception | null>(null);
 
   const lastChk = state.checklists[0];
-  const totalMachineHours = state.batches.reduce((s, b) => s + b.machineHours, 0);
+  const totalPackagesProduced = state.batches.reduce(
+    (s, b) => s + b.packagesProduced,
+    0
+  );
+  const operatorMachineReports = state.batches.filter((b) => b.machineIssue);
 
   // 1. Máquina / Aceite / Mantenimiento
   const [chkShift, setChkShift] = useState<ShiftType>('mañana');
@@ -58,10 +65,12 @@ export const SupervisorPanel: React.FC<Props> = ({
   );
   const [chkNotes, setChkNotes] = useState('');
 
-  // 2. Muestreo de calidad
+  const { minKg, maxKg, avgKg } = getConfiguredPackageWeightRange(state);
+
+  // 2. Muestreo de calidad (intervalo válido 13 a 15 kg)
   const [smpShift, setSmpShift] = useState<ShiftType>('mañana');
   const [sampleSize, setSampleSize] = useState('5');
-  const [avgSampleWt, setAvgSampleWt] = useState('20.0');
+  const [avgSampleWt, setAvgSampleWt] = useState(String(avgKg.toFixed(1)));
   const [sealOk, setSealOk] = useState(true);
   const [compactionOk, setCompactionOk] = useState(true);
   const [cleanMatOk, setCleanMatOk] = useState(true);
@@ -74,16 +83,15 @@ export const SupervisorPanel: React.FC<Props> = ({
   const declaredToday = state.batches
     .filter((b) => b.timestamp.slice(0, 10) === todayStr && b.shift === clsShift)
     .reduce((s, b) => s + b.packagesProduced, 0);
-  const [countedPackages, setCountedPackages] = useState(String(declaredToday || 54));
+  const [countedPackages, setCountedPackages] = useState(String(declaredToday || 0));
   const [clsNotes, setClsNotes] = useState('');
-
-  const notify = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 4000);
-  };
 
   const handleSaveChecklist = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!lastMaintDate) {
+      notify('Error: indicá la fecha del último mantenimiento.', 'error');
+      return;
+    }
     const oilOk = oilStatus === 'ok';
     onAddChecklist({
       id: 'chk-' + Date.now(),
@@ -101,18 +109,24 @@ export const SupervisorPanel: React.FC<Props> = ({
       notes: chkNotes.trim(),
     });
     setChkNotes('');
-    notify('Verificación de prensa hidráulica y mantenimiento registrada.');
+    notify('Guardado: verificación de prensa hidráulica y mantenimiento registrada.', 'success');
   };
 
   const handleSaveSampling = (e: React.FormEvent) => {
     e.preventDefault();
+    const sSize = Number(sampleSize);
+    const sWt = Number(avgSampleWt);
+    if (!sSize || sSize <= 0 || !sWt || sWt <= 0) {
+      notify('Error: ingresá cantidad y peso válidos para el muestreo.', 'error');
+      return;
+    }
     onAddSampling({
       id: 'smp-' + Date.now(),
       timestamp: new Date().toISOString(),
       supervisorName: currentUser.name,
       shift: smpShift,
-      sampleSize: Number(sampleSize) || 5,
-      avgSampleWeightKg: Number(avgSampleWt) || 20,
+      sampleSize: sSize,
+      avgSampleWeightKg: sWt,
       sealIntegrityOk: sealOk,
       compactionOk,
       cleanMaterialOk: cleanMatOk,
@@ -120,12 +134,16 @@ export const SupervisorPanel: React.FC<Props> = ({
       notes: smpNotes.trim(),
     });
     setSmpNotes('');
-    notify(`Muestreo de calidad guardado (${smpResult.toUpperCase()}).`);
+    notify(`Guardado: muestreo de calidad registrado (${smpResult.toUpperCase()}).`, 'success');
   };
 
   const handleSaveClosure = (e: React.FormEvent) => {
     e.preventDefault();
-    const counted = Number(countedPackages) || 0;
+    if (countedPackages.trim() === '' || Number(countedPackages) < 0) {
+      notify('Error: ingresá un conteo físico válido de paquetes.', 'error');
+      return;
+    }
+    const counted = Math.round(Number(countedPackages));
     onAddShiftClosure({
       id: 'cls-' + Date.now(),
       timestamp: new Date().toISOString(),
@@ -137,7 +155,7 @@ export const SupervisorPanel: React.FC<Props> = ({
       notes: clsNotes.trim(),
     });
     setClsNotes('');
-    notify('Constatación de cierre de jornada guardada.');
+    notify('Guardado: constatación de cierre de jornada registrada.', 'success');
   };
 
   const supplierName = (id: string) =>
@@ -149,18 +167,28 @@ export const SupervisorPanel: React.FC<Props> = ({
         <div>
           <h2>Supervisor: {currentUser.name}</h2>
           <p>
-            Verificación de prensa hidráulica, muestreo de calidad, constatación de jornada y control de despachos.
+            Verificación de prensa hidráulica, muestreo de calidad (13–15 kg), constatación de jornada y remitos.
           </p>
         </div>
         <div className="status-pill" style={{ background: 'var(--primary)' }}>
-          Horas prensa acumuladas: {totalMachineHours.toFixed(1)} hs
+          Paquetes cerrados acumulados: {totalPackagesProduced} paq.
         </div>
       </div>
 
-      {toast && (
-        <div className="alert success" style={{ marginBottom: 14 }}>
-          <CheckCircle2 size={18} />
-          <strong>{toast}</strong>
+      {operatorMachineReports.length > 0 && (
+        <div className="alerts-stack">
+          {operatorMachineReports.slice(0, 3).map((b) => (
+            <div key={b.id} className="alert warning">
+              <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <strong>
+                  Novedad de máquina reportada por {b.operatorName} (
+                  {new Date(b.timestamp).toLocaleDateString('es-AR')}):
+                </strong>{' '}
+                {b.machineIssueDetail || b.notes}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -209,26 +237,12 @@ export const SupervisorPanel: React.FC<Props> = ({
 
         <button
           type="button"
-          className={`step-pill ${supTab === 'despachos' ? 'active' : ''}`}
-          onClick={() => setSupTab('despachos')}
-        >
-          <Truck size={18} />
-          <div>
-            <strong>Chequear Despachos</strong>
-            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              {state.dispatches.filter((d) => !d.dispatchVerified).length} pendientes
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
           className={`step-pill ${supTab === 'recepciones' ? 'active' : ''}`}
           onClick={() => setSupTab('recepciones')}
         >
           <ClipboardCheck size={18} />
           <div>
-            <strong>Ver Remitos / Fotos</strong>
+            <strong>Ver Remitos Ingreso</strong>
             <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
               {state.receptions.length} ingresos
             </div>
@@ -344,7 +358,14 @@ export const SupervisorPanel: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {state.checklists.map((c) => (
+                  {state.checklists.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
+                        Sin verificaciones registradas aún.
+                      </td>
+                    </tr>
+                  ) : (
+                  state.checklists.map((c) => (
                     <tr key={c.id}>
                       <td>{new Date(c.timestamp).toLocaleDateString('es-AR')}</td>
                       <td>{c.supervisorName}</td>
@@ -361,7 +382,8 @@ export const SupervisorPanel: React.FC<Props> = ({
                         </span>
                       </td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -398,12 +420,25 @@ export const SupervisorPanel: React.FC<Props> = ({
                   />
                 </div>
                 <div className="field">
-                  <label>Peso real promedio muestra (kg)</label>
+                  <label>
+                    Peso real promedio ({minKg} a {maxKg} kg)
+                  </label>
                   <input
                     type="number"
                     step="0.1"
                     value={avgSampleWt}
-                    onChange={(e) => setAvgSampleWt(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAvgSampleWt(val);
+                      const num = parseFloat(val);
+                      if (!Number.isNaN(num)) {
+                        setSmpResult(
+                          num >= minKg && num <= maxKg && sealOk
+                            ? 'aprobado'
+                            : 'revisar'
+                        );
+                      }
+                    }}
                   />
                 </div>
                 <div className="field">
@@ -444,7 +479,7 @@ export const SupervisorPanel: React.FC<Props> = ({
                     checked={cleanMatOk}
                     onChange={(e) => setCleanMatOk(e.target.checked)}
                   />
-                  Sin exceso de corteza / humedad
+                  Material limpio (sin exceso de corteza / polvillo)
                 </label>
               </div>
 
@@ -479,7 +514,14 @@ export const SupervisorPanel: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {state.samplings.map((s) => (
+                  {state.samplings.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
+                        Sin muestreos registrados aún.
+                      </td>
+                    </tr>
+                  ) : (
+                  state.samplings.map((s) => (
                     <tr key={s.id}>
                       <td>{new Date(s.timestamp).toLocaleDateString('es-AR')}</td>
                       <td>{s.sampleSize} paq.</td>
@@ -499,7 +541,8 @@ export const SupervisorPanel: React.FC<Props> = ({
                       </td>
                       <td>{s.notes || '-'}</td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -571,7 +614,14 @@ export const SupervisorPanel: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {state.shiftClosures.map((c) => (
+                  {state.shiftClosures.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ color: 'var(--text-muted)' }}>
+                        Sin cierres de jornada registrados aún.
+                      </td>
+                    </tr>
+                  ) : (
+                  state.shiftClosures.map((c) => (
                     <tr key={c.id}>
                       <td>
                         {new Date(c.timestamp).toLocaleDateString('es-AR')} ({c.shift})
@@ -592,7 +642,8 @@ export const SupervisorPanel: React.FC<Props> = ({
                         </span>
                       </td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -600,97 +651,30 @@ export const SupervisorPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 4. CHEQUEO DE DESPACHOS */}
-      {supTab === 'despachos' && (
-        <div className="card">
-          <h3 className="card-title">
-            <ShieldCheck size={19} /> Verificar Cantidades Despachadas vs. Indicadas
-          </h3>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Fecha</th>
-                  <th>Cliente / Remito</th>
-                  <th>Pedido Indicado</th>
-                  <th>Despachado</th>
-                  <th>Estado Verificación</th>
-                  <th>Acción</th>
-                </tr>
-              </thead>
-              <tbody>
-                {state.dispatches.map((d) => {
-                  const diff = d.totalPackages - (d.orderedPackages || d.totalPackages);
-                  return (
-                    <tr key={d.id}>
-                      <td>{new Date(d.timestamp).toLocaleDateString('es-AR')}</td>
-                      <td>
-                        <strong>{d.clientName}</strong>
-                        {d.remitoNumber && (
-                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                            Remito: {d.remitoNumber}
-                          </div>
-                        )}
-                      </td>
-                      <td>{d.orderedPackages || d.totalPackages} paq.</td>
-                      <td>
-                        <strong>{d.totalPackages} paq.</strong>{' '}
-                        {diff !== 0 && (
-                          <span style={{ color: 'var(--danger)', fontSize: '0.8rem' }}>
-                            ({diff > 0 ? '+' : ''}
-                            {diff})
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        {d.dispatchVerified ? (
-                          <span className="badge aprobado">
-                            Verificado ({d.verifiedBySupervisor})
-                          </span>
-                        ) : (
-                          <span className="badge pendiente">Pendiente chequeo</span>
-                        )}
-                      </td>
-                      <td>
-                        {!d.dispatchVerified && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-success"
-                            onClick={() => {
-                              onVerifyDispatch(d.id, currentUser.name);
-                              notify(`Despacho a ${d.clientName} verificado.`);
-                            }}
-                          >
-                            <CheckCircle2 size={14} /> Confirmar Cantidad
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* 5. REVISIÓN DE RECEPCIONES (FOTOS Y AUDIOS DE REMITO) */}
+      {/* 4. CONSULTA DE REMITOS, FOTOS Y AUDIOS DE INGRESO */}
       {supTab === 'recepciones' && (
         <div className="card">
-          <h3 className="card-title">Recepciones de Viruta — Fotos, Audios y Condición</h3>
+          <h3 className="card-title">Auditoría de Remitos, Fotos y Audios de Ingreso</h3>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Fecha / Operario</th>
+                  <th>Fecha / Registró</th>
                   <th>Proveedor</th>
-                  <th>Condición</th>
+                  <th>Material</th>
                   <th>Foto / Audio Remito</th>
-                  <th>Notas</th>
+                  <th>Notas / Comprobante</th>
                 </tr>
               </thead>
               <tbody>
-                {state.receptions.map((r) => (
+                {state.receptions.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ color: 'var(--text-muted)' }}>
+                      Sin ingresos de viruta registrados aún.
+                    </td>
+                  </tr>
+                ) : (
+                state.receptions.map((r) => (
                   <tr key={r.id}>
                     <td>
                       {new Date(r.timestamp).toLocaleDateString('es-AR')}
@@ -701,13 +685,24 @@ export const SupervisorPanel: React.FC<Props> = ({
                     <td>
                       {supplierName(r.supplierId)}
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                        {r.volumeM3} m³ · {r.estimatedKg} kg ({WOOD_TYPE_LABELS[r.woodType]})
+                        {(r.weighedKg || r.estimatedKg).toLocaleString('es-AR')} kg (
+                        {WOOD_TYPE_LABELS[r.woodType]})
                       </div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                        {r.paymentMode === 'por_tonelada' ? 'Por tonelada' : 'Por carga'}
+                      </div>
+                      {r.freightCarrierName && (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                          Flete: {r.freightCarrierName}
+                          {r.freightOwnerType
+                            ? ` (${FREIGHT_OWNER_LABELS[r.freightOwnerType]})`
+                            : ''}
+                          {r.freightPlate ? ` · ${r.freightPlate}` : ''}
+                        </div>
+                      )}
                     </td>
                     <td>
-                      <span className={`badge ${r.humidity}`}>
-                        {HUMIDITY_LABELS[r.humidity]}
-                      </span>
+                      <strong>{WOOD_TYPE_LABELS[r.woodType]}</strong>
                       {r.hasBark && (
                         <div style={{ fontSize: '0.76rem', color: 'var(--warning)' }}>
                           • Posee corteza
@@ -736,13 +731,34 @@ export const SupervisorPanel: React.FC<Props> = ({
                         </span>
                       )}
                     </td>
-                    <td>{r.notes || '-'}</td>
+                    <td>
+                      <div>{r.notes || '-'}</div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline"
+                        style={{ marginTop: 6 }}
+                        onClick={() => setRemitoModalReception(r)}
+                      >
+                        <FileText size={14} /> Comprobante
+                      </button>
+                    </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
         </div>
+      )}
+
+      {remitoModalReception && (
+        <ReceptionRemitoModal
+          config={state.config}
+          reception={remitoModalReception}
+          supplierName={supplierName(remitoModalReception.supplierId)}
+          showPrices={currentUser.role === 'gerente'}
+          onClose={() => setRemitoModalReception(null)}
+        />
       )}
     </div>
   );
